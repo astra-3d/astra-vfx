@@ -67,11 +67,13 @@ fn plain(color: Color) -> [f32; 3] {
 pub fn view(document: Document) -> Element {
     let mut drag: Option<(PointerButton, Point)> = None;
     let mut drawing: Option<Drawing> = None;
+    let (mut is_new, mut has_keys) = (true, false);
     let view = Viewport::new(
         "3D view",
         move |cx| {
             let player = document.player;
-            if player.moves() {
+            // The first time in any case, to take the keyboard.
+            if player.moves() || std::mem::take(&mut is_new) {
                 cx.request_animation();
             }
             let moment = player.moment.get();
@@ -105,7 +107,21 @@ pub fn view(document: Document) -> Element {
             }
         },
     )
-    .on_event(move |cx, event| navigate(document, &mut drag, cx, event));
+    .on_event(move |cx, event| {
+        if let Event::AnimationFrame { elapsed } = event {
+            // Without this, keys reach nothing until somebody clicks.
+            if !std::mem::replace(&mut has_keys, true) {
+                cx.request_focus();
+            }
+            if untrack(|| document.player.moves()) {
+                document.player.tick(*elapsed);
+                // Also when no step was due, or it would stand still until the next event.
+                cx.request_animation();
+            }
+            return Propagation::Stop;
+        }
+        navigate(document, &mut drag, cx, event)
+    });
     Element::new(view)
 }
 
@@ -121,11 +137,6 @@ fn navigate(
         document.eye.set(Some(eye));
     };
     match event {
-        Event::AnimationFrame { elapsed } => {
-            if document.player.playing.get_untracked() {
-                document.player.tick(*elapsed);
-            }
-        }
         Event::PointerDown {
             clicks: 2,
             button: PointerButton::Primary,
@@ -169,10 +180,6 @@ fn navigate(
                     document.eye.set(None);
                     return Propagation::Stop;
                 }
-                Key::Named(NamedKey::Space) if !k.repeat => {
-                    document.player.toggle();
-                    return Propagation::Stop;
-                }
                 _ => return Propagation::Continue,
             };
             change(&|eye| eye.orbit(yaw, pitch));
@@ -190,6 +197,87 @@ mod tests {
     use astra::ui::{InputEvent, Ui};
     use std::time::Duration;
     use vfx_model::examples::EXAMPLES;
+
+    /// Frames as a window makes them: only when the interface asks for one.
+    fn watch(ui: &mut Ui, from: f32, seconds: f32, rate: f32) {
+        for i in 0..(seconds * rate) as u16 {
+            ui.set_time(Duration::from_secs_f32(from + f32::from(i) / rate));
+            if ui.needs_frame() {
+                ui.frame(Duration::from_secs_f32(from + f32::from(i) / rate));
+            }
+        }
+    }
+    #[test]
+    fn it_plays_on_without_a_hand_on_the_mouse() {
+        for rate in [30., 60., 120., 144.] {
+            let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
+            let document = Document::new((fireball.effect)(), None);
+            let mut ui = Ui::with_theme(fonts(), theme(), crate::window::root(document));
+            ui.set_size(Size::new(900., 700.));
+            watch(&mut ui, 0., 1.5, rate);
+            let step = document.player.moment.get_untracked().step;
+            assert!((85..=90).contains(&step), "{rate}: {step}");
+            // Beyond its end it starts over.
+            watch(&mut ui, 1.5, 1.5, rate);
+            assert_eq!(document.player.moment.get_untracked().run, 1, "{rate}");
+        }
+    }
+    #[test]
+    fn space_plays_and_pauses_wherever_one_clicked() {
+        let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
+        let document = Document::new((fireball.effect)(), None);
+        let mut ui = Ui::with_theme(fonts(), theme(), crate::window::root(document));
+        ui.set_size(Size::new(1400., 900.));
+        watch(&mut ui, 0., 0.1, 60.);
+        let button = PointerButton::Primary;
+        let playing = || document.player.playing.get_untracked();
+        let press = |ui: &mut Ui, pressed| {
+            ui.handle_input(InputEvent::Key {
+                key: Key::Named(NamedKey::Space),
+                pressed,
+                repeat: false,
+                text: None,
+            });
+        };
+        // Nowhere yet, in the view, on free space of the graph, and on a button of its bar.
+        let places = [
+            None,
+            Some((300., 200.)),
+            Some((20., 800.)),
+            Some((1379., 417.)),
+        ];
+        for place in places {
+            if let Some((x, y)) = place {
+                ui.handle_input(InputEvent::PointerMove(Point::new(x, y)));
+                for pressed in [true, false] {
+                    ui.handle_input(InputEvent::PointerButton { button, pressed });
+                }
+            }
+            let before = playing();
+            for _ in 0..2 {
+                press(&mut ui, true);
+                press(&mut ui, false);
+            }
+            assert_eq!(playing(), before, "{place:?}");
+            press(&mut ui, true);
+            press(&mut ui, false);
+            assert_ne!(playing(), before, "{place:?}");
+        }
+        // Held down in the graph, it moves the graph and nothing else.
+        let before = playing();
+        ui.handle_input(InputEvent::PointerMove(Point::new(20., 800.)));
+        for pressed in [true, false] {
+            ui.handle_input(InputEvent::PointerButton { button, pressed });
+        }
+        press(&mut ui, true);
+        for pressed in [true, false] {
+            ui.handle_input(InputEvent::PointerButton { button, pressed });
+            ui.handle_input(InputEvent::PointerMove(Point::new(60., 780.)));
+        }
+        press(&mut ui, false);
+        assert_eq!(playing(), before);
+        assert!(document.camera.get_untracked().is_some());
+    }
 
     #[test]
     fn the_eye_turns_with_the_mouse_and_comes_back() {

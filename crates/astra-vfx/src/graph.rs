@@ -37,6 +37,8 @@ pub struct GraphView {
     document: Document,
     canvas: Canvas<Board>,
     wiring: Shared,
+    /// Space is down, and nothing else has happened since.
+    tapping: bool,
 }
 
 /// The curve of a wire.
@@ -249,6 +251,7 @@ impl GraphView {
             document,
             canvas,
             wiring,
+            tapping: false,
         }
     }
     fn camera(&self, cx: &EventCx<'_>) -> Camera {
@@ -478,6 +481,18 @@ impl Widget for GraphView {
         self.canvas.paint(cx);
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        // Held, Space moves the graph; tapped, it plays and pauses as everywhere.
+        match event {
+            Event::Key(k) if k.key.is(NamedKey::Space) => {
+                if k.pressed {
+                    self.tapping |= !k.repeat;
+                } else if std::mem::take(&mut self.tapping) {
+                    self.document.player.toggle();
+                }
+            }
+            Event::PointerDown { .. } | Event::Key(_) | Event::FocusOut => self.tapping = false,
+            _ => {}
+        }
         if self.canvas.dragging() {
             return self.canvas.event(cx, event);
         }

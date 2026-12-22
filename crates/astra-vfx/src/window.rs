@@ -88,6 +88,13 @@ impl Widget for Window {
         let Event::Key(k) = event else {
             return Propagation::Continue;
         };
+        // From everywhere, as nothing below takes it but texts and the graph.
+        if k.key.is(NamedKey::Space) && !held.command() {
+            if k.pressed && !k.repeat {
+                self.document.player.toggle();
+            }
+            return Propagation::Stop;
+        }
         let Key::Character(key) = &k.key else {
             return Propagation::Continue;
         };
@@ -146,11 +153,8 @@ impl<F: FnMut(&mut EventCx<'_>) + 'static> Widget for IconButton<F> {
                     (self.act)(cx);
                 }
             }
-            Event::Key(k)
-                if k.pressed
-                    && !k.repeat
-                    && (k.key.is(NamedKey::Enter) || k.key.is(NamedKey::Space)) =>
-            {
+            // Not Space, which plays and pauses everywhere.
+            Event::Key(k) if k.pressed && !k.repeat && k.key.is(NamedKey::Enter) => {
                 (self.act)(cx);
             }
             _ => return Propagation::Continue,

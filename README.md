@@ -35,7 +35,7 @@ cargo run --release -- my.avfx
 | Remove a wire | Right-click it |
 | Move around in the graph, zoom | Middle button or Space and drag, scroll |
 | Turn, move, zoom the 3D view | Drag, Shift and drag, scroll |
-| Play, pause | Space in the 3D view |
+| Play, pause | Space |
 | Undo, redo, save | Ctrl or Cmd with Z, Shift+Z, S |
 
 ## Read on

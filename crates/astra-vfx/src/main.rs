@@ -6,6 +6,7 @@
 //! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS]
 //!                                              draw the window into a picture, no window
 //! astra-vfx … --frames N                       open a window, exit after N frames
+//! astra-vfx … --seconds N                      open a window, exit after N seconds
 //! ```
 
 mod board;
@@ -29,7 +30,7 @@ use vfx_model::Effect;
 use vfx_model::examples::EXAMPLES;
 
 const USAGE: &str = "usage: astra-vfx [EFFECT.avfx | --example NAME]
-       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] | --frames N]";
+       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] | --frames N | --seconds N]";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -40,6 +41,7 @@ struct Args {
     size: Option<(u32, u32)>,
     frames: Option<u64>,
     time: Option<f32>,
+    seconds: Option<u64>,
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -58,6 +60,13 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 let sound = size.filter(|(w, h)| (1..=8192).contains(w) && (1..=8192).contains(h));
                 found.size =
                     Some(sound.ok_or_else(|| format!("--size expects WIDTHxHEIGHT, got {v}"))?);
+            }
+            // Unlike with --frames, it only draws when it would for people.
+            "--seconds" => {
+                let v = value()?;
+                let count = v.parse();
+                found.seconds =
+                    Some(count.map_err(|_| format!("--seconds expects a count, got {v}"))?);
             }
             "--time" => {
                 let v = value()?;
@@ -124,6 +133,7 @@ fn run(args: Args) -> Result<(), String> {
         background: theme().anchors.background,
         text_hinting: false,
         exit_after_frames: args.frames,
+        exit_after: args.seconds.map(Duration::from_secs),
         theme: theme(),
         ..AppOptions::default()
     };
