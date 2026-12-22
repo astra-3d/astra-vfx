@@ -441,6 +441,7 @@ kinds! {
             number(("rate", "Rate", "1/s"), 1000., (0., 1e7), "How many start in a second, where the source has the amount 1."),
             LIFE,
             number(("size", "Size", "m"), 0.02, (0.0001, 100.), "How large one is."),
+            number(("variety", "Variety", ""), 0.5, (0., 1.), "How different they are. Most get small, slow and short-lived, few large and fast, and they fly in uneven jets."),
             number(("trail", "Trail", "s"), 0., (0., 60.), "How long its trail stays."),
             number(("bounce", "Bounce", ""), 0.3, (0., 1.), "How much speed is left after it hits something."),
             curve(("size_over_life", "Size over life"), Preset::High, "How large it is from its start to its end, as a share of its size."),

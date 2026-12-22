@@ -1,3 +1,7 @@
+/// Code for shaders: `weight(number, variety)` tells how heavy a particle is, as a share of its
+/// size. Its number is that from [`Points::first`] on, without the capacity taken off.
+pub const WEIGHT: &str = include_str!("weight.wgsl");
+
 /// Particles on the graphics card, as solvers give them to drawing and exports.
 ///
 /// Each takes 32 bytes: its place and its age, then its speed and how long it lives. They lie
@@ -13,8 +17,12 @@ pub struct Points {
     pub first: u32,
     /// How many there are.
     pub count: u32,
-    /// How large one is, in metres.
+    /// How large one is, in metres, times its [`WEIGHT`].
     pub size: f32,
+    /// How different they are, from 0 to 1.
+    pub variety: f32,
+    /// How many steps were done, for what flickers.
+    pub moment: u32,
     /// How long a trail is, in seconds.
     pub trail: f32,
     /// Linear light and the share of the size, from death to birth. At most 64.

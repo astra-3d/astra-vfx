@@ -157,6 +157,7 @@ Sparks, embers, snow and magic dust, with trails.
 | Rate | 1000 1/s | 0 to 10000000 | How many start in a second, where the source has the amount 1. |
 | Life | 2 s | 0.01 to 600 | How long one of them lasts. |
 | Size | 0.02 m | 0.0001 to 100 | How large one is. |
+| Variety | 0.5 | 0 to 1 | How different they are. Most get small, slow and short-lived, few large and fast, and they fly in uneven jets. |
 | Trail | 0 s | 0 to 60 | How long its trail stays. |
 | Bounce | 0.3 | 0 to 1 | How much speed is left after it hits something. |
 | Size over life | Always high | a curve | How large it is from its start to its end, as a share of its size. |

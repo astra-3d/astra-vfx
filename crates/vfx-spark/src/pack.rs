@@ -18,6 +18,8 @@ pub struct Step {
     pub sources: u32,
     pub life: f32,
     pub bounce: f32,
+    pub variety: f32,
+    pub gaps: [u32; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

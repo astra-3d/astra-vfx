@@ -19,6 +19,9 @@ struct Look {
     trail: f32,
     first: u32,
     mask: u32,
+    variety: f32,
+    moment: u32,
+    gaps: [u32; 2],
     colors: [[f32; 4]; 64],
 }
 
@@ -70,7 +73,12 @@ impl Glow {
     /// For pictures of this format, whose colours are written as they are.
     #[must_use]
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let module = device.create_shader_module(wgpu::include_wgsl!("glow.wgsl"));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("glow"),
+            source: wgpu::ShaderSource::Wgsl(
+                [vfx_gpu::WEIGHT, include_str!("glow.wgsl")].concat().into(),
+            ),
+        });
         let pipeline = |[vertex, fragment]: [&str; 2], topology, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
@@ -261,6 +269,9 @@ impl Glow {
             trail: 0.,
             first: 0,
             mask: 0,
+            variety: 0.,
+            moment: 0,
+            gaps: [0; 2],
             colors: [[1.; 4]; 64],
         };
         let points_ = points.iter().map(|p| {
@@ -269,6 +280,8 @@ impl Glow {
                 trail: p.trail,
                 first: p.first,
                 mask: p.capacity - 1,
+                variety: p.variety,
+                moment: p.moment,
                 ..look
             };
             (&self.streak, 1, &p.data, p.count, &p.colors, look)

@@ -53,4 +53,5 @@
 | 2026-12-23 | Drawing smoke also gives the distances at which a quarter, a half and three quarters of what is behind are hidden. | So sparks and lightning find their place in smoke with one read, in any number, without sorting. |
 | 2026-12-23 | Particles and lines leave marks in cells, of which the largest counts, and cells soak them up. | Many can touch one cell at once. A largest whole number does not depend on the order, so results repeat. |
 | 2026-12-23 | Where smoke comes from sparks or lightning, these wait for it. | Every step of the smoke needs them as they were in that step. |
+| 2026-12-23 | Each particle has a weight, asked for by its number and never stored. It decides size, hold of the air and life together, and bursts fly in uneven jets. | With one speed for all, sparks made a perfect dome, which looked false. |
 | 2026-12-23 | Smoke is drawn at half the size, with a start of its own for each pixel. | It is soft, so it hardly shows, and there are a quarter of the pixels. |

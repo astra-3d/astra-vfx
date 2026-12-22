@@ -11,6 +11,7 @@ struct Force {
 }
 // It has no direction, but slows down with its strength as a rate.
 const SLOW = 4u;
+const SWIRLS = 3u;
 
 // Whether a force works at a place.
 fn works(f: Force, p: vec3<f32>) -> bool {

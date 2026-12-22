@@ -24,7 +24,11 @@ fn effect(form: &str, rate: f32, life: f32) -> (Effect, [NodeId; 3]) {
     let ids = [Kind::Shape, Kind::Source, Kind::Particles].map(|k| e.add(k, k.name()).unwrap());
     let [shape, source, sparks] = ids;
     e.set(shape, "form", Value::Choice(form.into())).unwrap();
-    set(&mut e, sparks, &[("rate", rate), ("life", life)]);
+    set(
+        &mut e,
+        sparks,
+        &[("rate", rate), ("life", life), ("variety", 0.)],
+    );
     e.connect((shape, "shape"), (source, "shapes")).unwrap();
     e.connect((source, "source"), (sparks, "sources")).unwrap();
     (e, ids)
@@ -292,4 +296,29 @@ fn a_jump_leads_where_playing_does() {
     set(&mut e, sparks, &[("rate", 1e6), ("life", 5.)]);
     assert!(!jumping.seek(&Plan::new(&e), 200));
     assert_eq!(jumping.next(), 90);
+}
+
+#[test]
+fn varied_sparks_are_mostly_slow_and_some_fast() {
+    let all = |variety: f32| {
+        let (mut e, [_, source, sparks]) = effect("Ball", 60_000., 2.);
+        set(&mut e, source, &[("speed", 10.)]);
+        set(&mut e, sparks, &[("variety", variety)]);
+        let mut speeds: Vec<f32> = play(&e, 10).iter().map(|s| s.speed.length()).collect();
+        speeds.sort_by(f32::total_cmp);
+        [speeds[speeds.len() / 2], speeds[speeds.len() * 99 / 100]]
+    };
+    let [middle, fast] = all(0.);
+    assert!((middle - 10.).abs() < 0.01 && (fast - 10.).abs() < 0.01);
+    let [middle, fast] = all(1.);
+    assert!(middle < 6. && fast > middle * 2., "{middle} {fast}");
+}
+/// The ring of living ones relies on it.
+#[test]
+fn varied_sparks_live_no_longer_than_they_may() {
+    let (mut e, [_, _, sparks]) = effect("Ball", 60_000., 2.);
+    set(&mut e, sparks, &[("variety", 1.)]);
+    let lives: Vec<f32> = play(&e, 10).iter().map(|s| s.life).collect();
+    assert!(lives.iter().all(|l| *l > 0. && *l <= 2.));
+    assert!(lives.iter().any(|l| *l < 0.5) && lives.iter().any(|l| *l > 1.5));
 }

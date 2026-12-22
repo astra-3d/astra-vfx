@@ -69,6 +69,8 @@ fn all(
         first: 0,
         count: sparks.len() as u32,
         size: 0.1,
+        variety: 0.,
+        moment: 0,
         trail: 0.5,
         colors: vec![[1.; 4]; 64],
     });

@@ -226,6 +226,8 @@ fn smoke_comes_from_particles_and_lines() {
         first: 1,
         count: 2,
         size: 0.1,
+        variety: 0.,
+        moment: 0,
         trail: 0.,
         colors: vec![],
     };

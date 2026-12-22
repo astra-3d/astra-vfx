@@ -9,6 +9,9 @@ struct Look {
     trail: f32,
     first: u32,
     mask: u32,
+    variety: f32,
+    // Changes with every step.
+    moment: u32,
     colors: array<vec4<f32>, 64>,
 }
 // A straight part of a line.
@@ -69,7 +72,8 @@ fn comes_through(place: vec3<f32>, at: vec2<f32>) -> f32 {
 
 @vertex
 fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Streak {
-    let s = sparks[(look.first + n) & look.mask];
+    let number = look.first + n;
+    let s = sparks[number & look.mask];
     let nowhere = Streak(vec4(0., 0., 2., 1.), vec3(0.), vec2(0.), 0.);
     if s.age >= s.life {
         return nowhere;
@@ -90,7 +94,7 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     let left = 1. - max(s.age, 0.) / s.life;
     let color = look.colors[u32(clamp(left, 0., 1.) * 63. + 0.5)];
     // What is smaller than a pixel gets darker instead, or it would flicker.
-    let real = look.size * color.a * 0.5 / head.z * scale;
+    let real = look.size * weight(number, look.variety) * color.a * 0.5 / head.z * scale;
     let radius = max(real, 0.75);
     let share = real / radius;
     let back = p - q;
@@ -102,7 +106,10 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     let spot = vec2(select(2., -long - 2., i >= 2u), f32(i & 1u) * 4. - 2.);
     let at = p + (along * spot.x + across * spot.y) * radius;
     // The last ones do not vanish at once.
-    let light = color.rgb * share * share * min(left * 8., 1.) * 9. / (1. + long * 0.12);
+    // They flicker as they burn, the more the closer they are to their end.
+    let shake = weight(number ^ (look.moment >> 1u) * 0x2545f491u, 1.) - 0.8;
+    let flicker = max(1. + shake * look.variety * (1.2 - left), 0.1);
+    let light = color.rgb * share * share * min(left * 8., 1.) * flicker * 9. / (1. + long * 0.12);
     let wide = vec2(look.position.w / look.right.w, 1.);
     let shown = light * comes_through(s.place, p * wide / look.up.w);
     return Streak(vec4(at * wide / look.up.w, 0., 1.), shown, spot, long);

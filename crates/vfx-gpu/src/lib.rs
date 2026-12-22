@@ -16,7 +16,7 @@ mod sort;
 mod timer;
 
 pub use device::{Gpu, GpuError};
-pub use results::{Lines, Points, Volume};
+pub use results::{Lines, Points, Volume, WEIGHT};
 pub use scan::Scan;
 pub use shader::{Kernel, Shader};
 pub use sort::Sort;

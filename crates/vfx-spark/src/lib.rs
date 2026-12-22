@@ -13,7 +13,7 @@ pub use bolts::Bolts;
 
 use std::collections::VecDeque;
 
-use vfx_gpu::{Gpu, Kernel, Points, Shader};
+use vfx_gpu::{Gpu, Kernel, Points, Shader, WEIGHT};
 use vfx_plan::{BODIES, FORCES, Frame, Particles, Plan, Room, STEP};
 use wgpu::BufferUsages as Usage;
 
@@ -46,7 +46,8 @@ struct Pool {
     /// Those that started together: when they are dead, and how many there are.
     living: VecDeque<(u32, u32)>,
     count: u32,
-    look: [f32; 2],
+    /// Size, trail and variety.
+    look: [f32; 3],
 }
 
 /// The step at which the oldest particle started that is alive at `step`, and how many of
@@ -77,7 +78,7 @@ impl Sparks {
     /// Without any yet.
     #[must_use]
     pub fn new(gpu: &Gpu) -> Self {
-        let pieces = [BODIES, FORCES, include_str!("step.wgsl")];
+        let pieces = [BODIES, FORCES, WEIGHT, include_str!("step.wgsl")];
         let shader = Shader::new(gpu, "sparks", &pieces);
         Self {
             gpu: gpu.clone(),
@@ -165,7 +166,7 @@ impl Sparks {
         for (pool, particles) in self.pools.iter_mut().zip(&frame.particles) {
             debug_assert_eq!(pool.room.id, particles.id);
             let fresh = pool.age(self.next, particles);
-            pool.look = [particles.size, particles.trail];
+            pool.look = [particles.size, particles.trail, particles.variety];
             if pool.count == 0 {
                 continue;
             }
@@ -183,6 +184,8 @@ impl Sparks {
                 sources: particles.sources.len() as u32,
                 life: particles.life,
                 bounce: particles.bounce,
+                variety: particles.variety,
+                gaps: [0; 3],
             };
             let lists: [&[u8]; 4] = [
                 bytemuck::bytes_of(&head),
@@ -224,6 +227,8 @@ impl Sparks {
             count: pool.count,
             size: pool.look[0],
             trail: pool.look[1],
+            variety: pool.look[2],
+            moment: self.next,
             colors: pool.room.colors.clone(),
         })
     }
@@ -248,7 +253,7 @@ impl Pool {
             born: 0,
             living: VecDeque::new(),
             count: 0,
-            look: [0.; 2],
+            look: [0.; 3],
         }
     }
     fn first(&self) -> u32 {

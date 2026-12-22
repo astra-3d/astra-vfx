@@ -122,6 +122,13 @@ fn fireball() -> Effect {
         [0., 140.],
         &[("width", 0.6), ("height", 0.6), ("depth", 0.6), ("y", 1.)],
     );
+    let ground = b.node(
+        Kind::Shape,
+        "Ground",
+        [0., 236.],
+        &[("width", 7.), ("height", 0.2), ("depth", 7.), ("y", -0.1)],
+    );
+    b.choose(ground, "form", "Box");
     let flames = b.gradient(
         "Flames",
         [230., 328.],
@@ -139,9 +146,16 @@ fn fireball() -> Effect {
         [230., 0.],
         &[("heat", 2.), ("fuel", 4.), ("speed", 3.)],
     );
-    let embers = b.node(Kind::Source, "Embers", [230., 164.], &[("speed", 6.)]);
+    let embers = b.node(Kind::Source, "Embers", [230., 164.], &[("speed", 15.)]);
     b.choose(embers, "from", "Skin");
     let gravity = b.node(Kind::Push, "Gravity", [230., 414.], &[]);
+    let air = b.node(Kind::Drag, "Air", [0., 322.], &[("strength", 1.6)]);
+    let draught = b.node(
+        Kind::Turbulence,
+        "Draught",
+        [0., 408.],
+        &[("strength", 6.), ("size", 1.2)],
+    );
     let fire = b.node(
         Kind::Gas,
         "Fire",
@@ -158,7 +172,13 @@ fn fireball() -> Effect {
         Kind::Particles,
         "Sparks",
         [470., 200.],
-        &[("rate", 900.), ("life", 1.4), ("trail", 0.07)],
+        &[
+            ("rate", 1500.),
+            ("life", 2.2),
+            ("variety", 1.),
+            ("trail", 0.045),
+            ("bounce", 0.35),
+        ],
     );
     let glow = b.node(Kind::Light, "Glow", [720., 230.], &[("strength", 5.)]);
     let scene = b.node(Kind::Scene, "Scene", [960., 60.], &[]);
@@ -171,6 +191,9 @@ fn fireball() -> Effect {
         (fuel, "source", fire, "sources"),
         (embers, "source", sparks, "sources"),
         (gravity, "force", sparks, "forces"),
+        (air, "force", sparks, "forces"),
+        (ground, "shape", sparks, "colliders"),
+        (draught, "force", sparks, "forces"),
         (flames, "color", fire, "fire"),
         (flames, "color", sparks, "color"),
         (sparks, "points", glow, "points"),

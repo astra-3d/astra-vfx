@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use glam::Vec3;
 use vfx_model::{Curve, Effect, Gradient, Kind, Node, NodeId, Numbers};
 
-use crate::{Body, Bolt, Force, Gas, GasRoom, Light, Strike};
+use crate::{Body, Bolt, Force, Gas, GasRoom, Light, Push, Strike};
 
 /// Seconds from one step to the next.
 pub const STEP: f32 = 1. / 60.;
@@ -46,6 +46,8 @@ pub struct Particles {
     pub life: f32,
     /// How large they are, in metres.
     pub size: f32,
+    /// How different they are, from 0 to 1.
+    pub variety: f32,
     /// How long their trails are, in seconds.
     pub trail: f32,
     /// The share of speed that is left when they hit something.
@@ -167,6 +169,7 @@ impl Plan {
                 colliders: bodies(effect, node, "colliders", &numbers),
                 life: number("life"),
                 size: number("size"),
+                variety: number("variety"),
                 trail: number("trail"),
                 bounce: number("bounce"),
             }
@@ -186,8 +189,14 @@ impl Plan {
     pub fn bounds(&self) -> Option<[Vec3; 2]> {
         let flight = |p: &Particles| {
             let speeds = p.sources.iter().map(|s| s.speed.abs());
-            // Few fly in a straight line and to the end.
-            speeds.fold(0., f32::max) * p.life * 0.25
+            let slow = p.forces.iter().map(|f| match f.push {
+                Push::Slow(rate) if f.within.is_empty() => rate,
+                _ => 0.,
+            });
+            // Air stops them, few fly in a straight line and to the end, and the more they
+            // differ, the fewer are as fast as it says.
+            let time = p.life.min(1. / slow.sum::<f32>().max(1e-6));
+            speeds.fold(0., f32::max) * time * 0.25 * (1. - 0.5 * p.variety)
         };
         let far = self
             .frame(0)
@@ -376,11 +385,11 @@ mod tests {
     fn a_burst_ends_when_the_last_spark_is_gone() {
         let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
         let plan = Plan::new(&(fireball.effect)());
-        // 0.1 + 0.15 + 0.5 seconds, and the 2.5 of smoke that fades by 0.4, as sparks have 1.4.
+        // 0.1 + 0.15 + 0.5 seconds, and the 2.5 of smoke that fades by 0.4, as sparks have 2.2.
         assert_eq!(plan.steps, Some(195));
         let sparks = &plan.frame(6).particles[0];
         assert!(sparks.sources[0].skin && sparks.sources[0].count > 50);
-        assert_eq!(sparks.forces.len(), 1);
+        assert_eq!(sparks.forces.len(), 3);
         assert_eq!(plan.frame(100).particles[0].sources[0].count, 0);
     }
     #[test]
@@ -390,6 +399,8 @@ mod tests {
         assert_eq!(at(&e), [Vec3::splat(-0.5), Vec3::splat(0.5)]);
         let source = e.nodes()[1].id();
         e.set(source, "speed", Value::Number(5.)).unwrap();
+        let sparks = e.nodes()[2].id();
+        e.set(sparks, "variety", Value::Number(0.)).unwrap();
         assert_eq!(at(&e), [Vec3::splat(-3.), Vec3::splat(3.)]);
         assert_eq!(Plan::new(&Effect::new("Empty")).bounds(), None);
     }
