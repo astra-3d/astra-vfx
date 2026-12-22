@@ -3,7 +3,7 @@
 //! ```text
 //! astra-vfx [EFFECT.avfx | --example NAME]     open a window
 //! astra-vfx … --write OUT.avfx                 write the effect to a file, no window
-//! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS]
+//! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS] [--select NODE]
 //!                                              draw the window into a picture, no window
 //! astra-vfx … --frames N                       open a window, exit after N frames
 //! astra-vfx … --seconds N                      open a window, exit after N seconds
@@ -14,6 +14,7 @@ mod document;
 mod graph;
 mod look;
 mod player;
+mod settings;
 mod view;
 mod window;
 
@@ -30,7 +31,7 @@ use vfx_model::Effect;
 use vfx_model::examples::EXAMPLES;
 
 const USAGE: &str = "usage: astra-vfx [EFFECT.avfx | --example NAME]
-       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] | --frames N | --seconds N]";
+       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] | --frames N | --seconds N]";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -42,6 +43,7 @@ struct Args {
     frames: Option<u64>,
     time: Option<f32>,
     seconds: Option<u64>,
+    select: Option<String>,
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -51,6 +53,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--example" => found.example = Some(value()?),
+            "--select" => found.select = Some(value()?),
             "--write" => found.write = Some(value()?.into()),
             "--screenshot" => found.screenshot = Some(value()?.into()),
             "--size" => {
@@ -120,7 +123,8 @@ fn run(args: Args) -> Result<(), String> {
     }
     if let Some(path) = &args.screenshot {
         let size = args.size.unwrap_or((1600, 900));
-        return screenshot(effect, path, size, args.time.unwrap_or(0.5));
+        let time = args.time.unwrap_or(0.5);
+        return screenshot(effect, path, size, time, args.select.as_deref());
     }
     let options = AppOptions {
         window: WindowOptions {
@@ -130,7 +134,7 @@ fn run(args: Args) -> Result<(), String> {
             resizable: true,
             custom_title_bar: false,
         },
-        background: theme().anchors.background,
+        background: theme().anchors.surface,
         text_hinting: false,
         exit_after_frames: args.frames,
         exit_after: args.seconds.map(Duration::from_secs),
@@ -161,17 +165,21 @@ fn screenshot(
     path: &Path,
     (width, height): (u32, u32),
     time: f32,
+    select: Option<&str>,
 ) -> Result<(), String> {
     let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
     let document = Document::new(effect, None);
     document.player.show(time);
+    if let Some(name) = select.filter(|name| !document.select_named(name)) {
+        return Err(format!("there is no node {name}"));
+    }
     let mut ui = Ui::with_theme(fonts(), theme(), window::root(document));
     ui.set_size(Size::new(width as f32, height as f32));
     ui.frame(Duration::ZERO);
     // Late enough for transitions to end.
     let (list, _) = ui.frame(Duration::from_millis(450));
-    let background = theme().anchors.background;
+    let background = theme().anchors.surface;
     let drawn = renderer.render_to_image(&gpu, list, width, height, 1., background);
     let (image, _) = drawn.map_err(|e| e.to_string())?;
     let trouble = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());

@@ -206,6 +206,16 @@ impl Effect {
         });
         Ok(id)
     }
+    /// Gives a node another name, or as much of it as a file can hold.
+    ///
+    /// # Errors
+    ///
+    /// If there is no such node.
+    pub fn rename(&mut self, id: NodeId, name: &str) -> Result<(), EffectError> {
+        let node = self.node_mut(id).ok_or(EffectError::NoNode(id))?;
+        node.name = shortened(name);
+        Ok(())
+    }
     /// Removes a node with its links. Nothing happens if it is not there.
     pub fn remove(&mut self, id: NodeId) {
         self.nodes.retain(|n| n.id != id);

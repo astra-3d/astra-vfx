@@ -58,18 +58,21 @@ const INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
 /// The icons.
 const PHOSPHOR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-Duotone.ttf");
 
-/// The theme of the window. Its look has a canvas without a grid.
+/// The theme of the window. Outlines have the colour of the canvas: so its dots and its edge
+/// cannot be seen, and fields are flat and dark like the cards.
 pub fn theme() -> Theme {
-    let mut theme = Theme::reference_dark().with_font_family(FontFamily::named("Inter Variable"));
+    let mut theme = Theme::dark().with_font_family(FontFamily::named("Inter Variable"));
     theme.anchors = Anchors {
-        background: BAR,
+        background: CARD,
         surface: BAR,
         text: TITLE,
         text_muted: LABEL,
         accent: SELECTED,
-        border: hex(0x2A3135),
+        border: CANVAS,
         canvas: CANVAS,
     };
+    // Not zero: entries of menus have one less.
+    theme.metrics.card_radius = 1.;
     theme
 }
 pub fn fonts() -> FontSystem {
@@ -198,6 +201,7 @@ pub const POWER: Icon = outline("\u{e3db}");
 /// Buttons of the bars.
 pub const PLAY: Icon = outline("\u{e3d1}");
 pub const PAUSE: Icon = outline("\u{e39f}");
+pub const RESET: Icon = outline("\u{e039}");
 pub const RESTART: Icon = outline("\u{e5a5}");
 pub const SEARCH: Icon = outline("\u{e30d}");
 pub const FOCUS: Icon = outline("\u{e1d7}");

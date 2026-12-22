@@ -28,3 +28,6 @@
 | 2026-12-23 | Turbulence is a sum of nine waves that push across their direction, each size bending the next smaller one. | From *Curl-noise* (Bridson 2007) we take the aim: swirls that neither gather nor scatter. It takes the curl of a noise; ours needs no noise and no curl, only nine cosines. The bending lets a little gathering in, which particles do not show. |
 | 2026-12-23 | A gradient is read from 1 at the start of a spark to 0 at its end. | The same colours then fit sparks and fire: hot is 1. |
 | 2026-12-23 | Particles are drawn as light that adds up, in 16-bit floats, with a halo from halved pictures. | Order does not matter, so nothing has to be sorted for sparks. Smoke and dust will need another way. |
+| 2026-12-23 | After an edit, the steps since the oldest living particle started are done again. | The picture is, bit for bit, what the changed effect would have led to, also when paused. It costs one lifetime, not the whole past: 6 to 8 ms for *Fireball* on an Apple M4. |
+| 2026-12-23 | Changes of one setting within 0.8 s are one step to undo. | A drag makes hundreds. |
+| 2026-12-23 | Our own bar for gradients instead of Astra's editor. | Astra mixes colours in another way than the effect and always wants a colour at both ends. The bar has to show what the effect will have. |

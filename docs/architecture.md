@@ -155,6 +155,7 @@ Built with Astra GUI, whose device is also the one that computes, so results are
  graph.rs      cards, pins and wires on the canvas of Astra, and the mouse
  board.rs      where cards and wires are, made anew from the effect after an edit
  document.rs   the open effect with undo and its file; every edit goes through it
+ settings.rs   the panel for the selected node, made from the table of kinds
  look.rs       colours, sizes, texts and icons
 ```
 

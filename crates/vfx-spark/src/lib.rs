@@ -17,6 +17,12 @@ use wgpu::BufferUsages as Usage;
 /// Numbers of 32 bits that a particle takes.
 const WORDS: u32 = 8;
 
+/// How far [`Sparks::seek`] looks back for what is still alive.
+const BACK: u32 = 3600;
+/// The most steps it does again, and the most particles it moves for that, each step counted.
+const AGAIN: u32 = 600;
+const MOVED: u64 = 1 << 24;
+
 /// All particles of an effect.
 pub struct Sparks {
     gpu: Gpu,
@@ -78,6 +84,41 @@ impl Sparks {
             pool.room = room.clone();
             self.pools.push(pool);
         }
+    }
+    /// Goes straight to a step of a plan, with the particles that playing would have led to.
+    ///
+    /// A particle depends only on what happened since it started, so nothing is done again
+    /// but the steps since the oldest one that is still alive did. If even that is too much
+    /// for one frame, nothing happens and the answer is no.
+    pub fn seek(&mut self, plan: &Plan, step: u32) -> bool {
+        let first = step.saturating_sub(BACK);
+        let mut born = vec![0_u32; plan.particles.len()];
+        let mut from = None;
+        for s in first..step {
+            let frame = plan.frame(s);
+            if frame.particles.iter().any(|p| p.end(s) >= step) {
+                from = Some(s);
+                break;
+            }
+            for ((born, room), p) in born.iter_mut().zip(&plan.particles).zip(&frame.particles) {
+                *born = born.wrapping_add(p.fresh(room.capacity));
+            }
+        }
+        let from = from.unwrap_or(step);
+        let room: u64 = (plan.particles.iter().map(|r| u64::from(r.capacity))).sum();
+        if step - from > AGAIN || u64::from(step - from) * room > MOVED {
+            return false;
+        }
+        self.prepare(plan);
+        self.restart();
+        self.next = from;
+        for (pool, born) in self.pools.iter_mut().zip(born) {
+            pool.born = born;
+        }
+        while self.next < step {
+            self.step(plan);
+        }
+        true
     }
     /// Does the next step. [`Self::prepare`] has to have seen the plan.
     pub fn step(&mut self, plan: &Plan) {
@@ -192,8 +233,7 @@ impl Pool {
         while let Some((_, dead)) = self.living.pop_front_if(|(end, _)| *end <= step) {
             self.count -= dead;
         }
-        let wanted = particles.sources.iter().map(|s| u64::from(s.count));
-        let fresh = wanted.sum::<u64>().min(u64::from(self.room.capacity)) as u32;
+        let fresh = particles.fresh(self.room.capacity);
         let mut over = (self.count + fresh).saturating_sub(self.room.capacity);
         while over > 0 {
             let Some((_, oldest)) = self.living.front_mut() else {

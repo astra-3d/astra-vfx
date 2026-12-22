@@ -109,8 +109,14 @@ impl Solvers {
     /// Brings everything to a moment and gives what is there.
     pub fn go(&mut self, plan: &Arc<Plan>, to: Moment) -> Vec<Points> {
         if self.plan.as_ref().is_none_or(|p| !Arc::ptr_eq(p, plan)) {
-            self.sparks.prepare(plan);
             self.plan = Some(Arc::clone(plan));
+            // As if it had been played like this from the beginning. Where that is too much
+            // at once, those that are there play on, and only new ones are as the edit says.
+            if self.sparks.seek(plan, to.step) {
+                self.run = to.run;
+            } else {
+                self.sparks.prepare(plan);
+            }
         }
         if to.run != self.run || to.step < self.sparks.next() {
             self.sparks.restart();

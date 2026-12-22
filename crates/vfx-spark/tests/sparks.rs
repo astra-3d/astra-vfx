@@ -257,3 +257,39 @@ fn it_plays_the_same_again() {
     };
     assert_eq!(run(), run());
 }
+
+/// What a jump leads to is, bit for bit, what playing leads to.
+#[test]
+fn a_jump_leads_where_playing_does() {
+    let (mut e, [_, source, sparks]) = effect("Ball", 5000., 0.4);
+    let down = e.add(Kind::Push, "Down").unwrap();
+    e.connect((down, "force"), (sparks, "forces")).unwrap();
+    let bits = |all: Vec<Spark>| {
+        let words =
+            |s: Spark| [s.place.x, s.place.y, s.place.z, s.age, s.speed.y].map(f32::to_bits);
+        all.into_iter()
+            .filter(|s| s.age < s.life)
+            .map(words)
+            .collect::<Vec<_>>()
+    };
+    let mut jumping = Sparks::new(&GPU);
+    for wave in [false, true] {
+        if wave {
+            let wave = e.add(Kind::Wave, "Wave").unwrap();
+            e.connect((wave, "number"), (source, "amount")).unwrap();
+        }
+        for steps in [0, 1, 20, 26, 27, 300, 90] {
+            let plan = Plan::new(&e);
+            assert!(jumping.seek(&plan, steps));
+            assert_eq!(jumping.next(), steps);
+            let there = bits(read(&jumping));
+            // The wave begins with nothing.
+            assert!(steps < 20 || !there.is_empty(), "{steps} {wave}");
+            assert!(there == bits(play(&e, steps)), "{steps} {wave}");
+        }
+    }
+    // Too much for one frame is not begun.
+    set(&mut e, sparks, &[("rate", 1e6), ("life", 5.)]);
+    assert!(!jumping.seek(&Plan::new(&e), 200));
+    assert_eq!(jumping.next(), 90);
+}

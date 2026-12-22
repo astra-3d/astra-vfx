@@ -7,8 +7,9 @@ use astra::reactive::{Signal, batch, signal};
 use astra::{Point, Rect, Vec2};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use vfx_draw::Eye;
-use vfx_model::{Effect, EffectError, Kind, Link, NodeId};
+use vfx_model::{Effect, EffectError, Kind, Link, Node, NodeId, Value};
 
 /// Solvers that do nothing yet.
 const WAITING: [Kind; 3] = [Kind::Liquid, Kind::Gas, Kind::Lightning];
@@ -16,6 +17,9 @@ const WAITING: [Kind; 3] = [Kind::Liquid, Kind::Gas, Kind::Lightning];
 const STEPS: usize = 300;
 /// The largest file that is read, in bytes. The model has the same limit for text.
 const LARGEST_FILE: u64 = 16 << 20;
+
+/// Changes of one setting that follow each other faster than this are one step to undo.
+const TOGETHER: Duration = Duration::from_millis(800);
 
 /// What the graph can ask for. Each is one step to undo.
 pub enum Edit {
@@ -60,6 +64,10 @@ pub struct Document {
     /// What is played, and which moment of it.
     pub player: Player,
     history: Signal<History>,
+    /// Goes up when settings changed in another way than by the panel that shows them.
+    pub round: Signal<u32>,
+    /// The setting that was changed last, and when.
+    last: Signal<Option<(NodeId, &'static str, Instant)>>,
     saved: Signal<Rc<Effect>>,
     file: Signal<Option<PathBuf>>,
     /// The last thing worth telling, until something else happens.
@@ -79,6 +87,8 @@ impl Document {
             selection: signal(Selection::new()),
             eye: signal(None),
             history: signal(History::default()),
+            round: signal(0),
+            last: signal(None),
             file: signal(file),
             note: signal(None),
         }
@@ -121,6 +131,75 @@ impl Document {
     }
     /// Changes the effect as one step to undo, or not at all if something is wrong.
     fn step<T>(self, change: impl FnOnce(&mut Effect) -> Result<T, EffectError>) -> Option<T> {
+        self.last.set(None);
+        let result = self.change(false, change);
+        self.round.update(|r| *r = r.wrapping_add(1));
+        result
+    }
+    /// Changes something that a person drags or types, where many small changes are one step.
+    fn adjust(
+        self,
+        id: NodeId,
+        key: &'static str,
+        change: impl FnOnce(&mut Effect) -> Result<(), EffectError>,
+    ) {
+        let now = Instant::now();
+        let last = self.last.get_untracked();
+        let goes_on = last.is_some_and(|(last_id, last_key, at)| {
+            (last_id, last_key) == (id, key) && now.duration_since(at) < TOGETHER
+        });
+        self.change(goes_on, change);
+        self.last.set(Some((id, key, now)));
+    }
+    /// The next change is a step of its own.
+    pub fn settle(self) {
+        self.last.set(None);
+    }
+    pub fn set(self, id: NodeId, key: &'static str, value: Value) {
+        self.adjust(id, key, |e| e.set(id, key, value));
+    }
+    pub fn rename(self, id: NodeId, name: &str) {
+        self.adjust(id, "", |e| e.rename(id, name));
+    }
+    /// Gives a setting its default again.
+    pub fn reset(self, id: NodeId, key: &str) {
+        self.step(|e| {
+            e.reset(id, key);
+            Ok(())
+        });
+    }
+    /// The only node that is selected.
+    pub fn selected(self) -> Option<NodeId> {
+        self.selection.with(|s| match s.len() {
+            1 => s.first().map(|key| id(*key)),
+            _ => None,
+        })
+    }
+    pub fn node(self, id: NodeId) -> Option<Node> {
+        self.effect.with(|e| e.node(id).cloned())
+    }
+    /// The name of the node that drives a number.
+    pub fn driver(self, id: NodeId, key: &str) -> Option<String> {
+        self.effect.with(|e| {
+            let from = e.links_to(id, key).next()?.from.0;
+            Some(e.node(from)?.name.clone())
+        })
+    }
+    /// Selects the first node with a name.
+    pub fn select_named(self, name: &str) -> bool {
+        let found = self.effect.with(|e| {
+            let mut nodes = e.nodes().iter();
+            nodes.find(|n| n.name == name).map(Node::id)
+        });
+        self.select(found);
+        found.is_some()
+    }
+    /// `goes_on` adds to the step before instead of making a new one.
+    fn change<T>(
+        self,
+        goes_on: bool,
+        change: impl FnOnce(&mut Effect) -> Result<T, EffectError>,
+    ) -> Option<T> {
         let before = self.effect.get_untracked();
         let mut effect = (*before).clone();
         let result = match change(&mut effect) {
@@ -132,10 +211,12 @@ impl Document {
         };
         if effect != *before {
             self.history.update(|h| {
-                if h.past.len() == STEPS {
-                    h.past.remove(0);
+                if !goes_on {
+                    if h.past.len() == STEPS {
+                        h.past.remove(0);
+                    }
+                    h.past.push(before);
                 }
-                h.past.push(before);
                 h.future.clear();
             });
             self.show(Rc::new(effect));
@@ -157,7 +238,9 @@ impl Document {
             }
         });
         if let Some(effect) = there {
+            self.last.set(None);
             self.show(effect);
+            self.round.update(|r| *r = r.wrapping_add(1));
         }
     }
 
@@ -348,6 +431,36 @@ mod tests {
             d.apply(Edit::Undo);
         }
         assert_eq!(count(d), (0, 0));
+    }
+
+    #[test]
+    fn dragging_a_number_is_one_step_to_undo() {
+        let mut e = Effect::new("Test");
+        let drag = e.add(Kind::Drag, "Drag").unwrap();
+        let d = Document::new(e, None);
+        let strength = || d.node(drag).unwrap().number("strength").unwrap();
+        for i in 0_u8..50 {
+            d.set(drag, "strength", Value::Number(f32::from(i)));
+        }
+        d.settle();
+        d.set(drag, "strength", Value::Number(7.));
+        // What is too long is cut, so that the file can still be read.
+        d.rename(drag, &"ğ".repeat(10_000));
+        let text = d.effect.with(|e| e.to_json());
+        assert!(Effect::from_json(&text).is_ok());
+        assert_eq!(d.history.with(|h| h.past.len()), 3);
+        d.apply(Edit::Undo);
+        assert_eq!(
+            (d.node(drag).unwrap().name.as_str(), strength()),
+            ("Drag", 7.)
+        );
+        d.apply(Edit::Undo);
+        assert_eq!(strength(), 49.);
+        d.apply(Edit::Undo);
+        assert_eq!(strength(), 1.);
+        // Out of range is refused, and said.
+        d.set(drag, "strength", Value::Number(1e9));
+        assert_eq!(strength(), 1.);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use crate::document::{Document, Edit};
 use crate::graph::{self, GraphView};
 use crate::look::{self, Icon, IconText};
+use crate::settings::settings;
 use crate::view::view;
 use astra::canvas::Camera;
 use astra::layout::{Align, Axis, Extent, SizeHint};
@@ -19,6 +20,8 @@ const BAR: f32 = 34.;
 const STATUS: f32 = 26.;
 /// Width of the tab with the name of the panel.
 const TAB: f32 = 142.;
+/// Width of the settings.
+const SETTINGS: f32 = 300.;
 /// Height of the 3D view at first.
 const VIEW: f32 = 400.;
 
@@ -76,7 +79,9 @@ impl Widget for Window {
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let r = cx.rect();
         let split = (r.max.y - STATUS).max(r.y());
-        cx.place_child(0, Rect::new(r.x(), r.y(), r.max.x, split));
+        let side = r.max.x - SETTINGS.min(r.width() * 0.4);
+        cx.place_child(0, Rect::new(r.x(), r.y(), side - 2., split));
+        cx.place_child(2, Rect::new(side, r.y(), r.max.x, split));
         cx.place_child(1, Rect::new(r.x(), split, r.max.x, r.max.y));
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
@@ -172,7 +177,11 @@ impl<F: FnMut(&mut EventCx<'_>) + 'static> Widget for IconButton<F> {
     }
 }
 
-fn button(icon: Icon, name: &'static str, act: impl FnMut(&mut EventCx<'_>) + 'static) -> Element {
+pub fn button(
+    icon: Icon,
+    name: &'static str,
+    act: impl FnMut(&mut EventCx<'_>) + 'static,
+) -> Element {
     changing(move || icon, name, act)
 }
 fn changing(
@@ -239,8 +248,9 @@ pub fn root(document: Document) -> Element {
     let stage = panel("3D View", view(document), controls);
     let graph = Element::new(GraphView::new(document));
     let graph = panel("Node Graph", graph, buttons(document));
+    let settings = panel("Settings", settings(document), Flex::row().with([]));
     let panels = Splitter::new(Axis::Vertical, signal(VIEW))
         .minimum(BAR + 60., BAR + 120.)
         .with(stage, graph);
-    Element::new(Window { document }).children([panels, status])
+    Element::new(Window { document }).children([panels, status, settings])
 }

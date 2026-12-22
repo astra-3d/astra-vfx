@@ -263,6 +263,24 @@ mod tests {
             press(&mut ui, false);
             assert_ne!(playing(), before, "{place:?}");
         }
+        // In a text it is a space, and nothing else.
+        document.select_named("Core");
+        watch(&mut ui, 0.2, 0.2, 60.);
+        ui.handle_input(InputEvent::PointerMove(Point::new(1250., 60.)));
+        for pressed in [true, false] {
+            ui.handle_input(InputEvent::PointerButton { button, pressed });
+        }
+        let before = playing();
+        ui.handle_input(InputEvent::Key {
+            key: Key::Named(NamedKey::Space),
+            pressed: true,
+            repeat: false,
+            text: Some(" ".into()),
+        });
+        press(&mut ui, false);
+        assert_eq!(playing(), before);
+        let name = document.node(document.selected().unwrap()).unwrap().name;
+        assert_eq!((name.len(), name.replace(' ', "").as_str()), (5, "Core"));
         // Held down in the graph, it moves the graph and nothing else.
         let before = playing();
         ui.handle_input(InputEvent::PointerMove(Point::new(20., 800.)));

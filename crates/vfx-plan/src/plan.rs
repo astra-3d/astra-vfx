@@ -94,8 +94,16 @@ impl Plan {
         if rooms.is_empty() {
             return plan;
         }
+        // Without a link that drives a number, all numbers stay as they are.
+        let changes = on(effect, Kind::Wave)
+            .chain(on(effect, Kind::Envelope))
+            .next()
+            .is_some();
+        let mut numbers = Numbers::at(effect, 0.);
         for step in 0..plan.steps.unwrap_or(AHEAD) {
-            let numbers = Numbers::at(effect, step as f32 * STEP);
+            if changes {
+                numbers = Numbers::at(effect, step as f32 * STEP);
+            }
             for (node, window) in &mut rooms {
                 let started = sources(effect, node, &numbers, step);
                 let started = started.iter().map(|s| u64::from(s.count)).sum();
@@ -208,6 +216,12 @@ impl Particles {
     #[must_use]
     pub fn end(&self, step: u32) -> u32 {
         end_of(step, self.life)
+    }
+    /// How many start, where there is room for so many.
+    #[must_use]
+    pub fn fresh(&self, capacity: u32) -> u32 {
+        let all = self.sources.iter().map(|s| u64::from(s.count));
+        all.sum::<u64>().min(u64::from(capacity)) as u32
     }
 }
 

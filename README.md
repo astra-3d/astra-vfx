@@ -36,6 +36,8 @@ cargo run --release -- my.avfx
 | Move around in the graph, zoom | Middle button or Space and drag, scroll |
 | Turn, move, zoom the 3D view | Drag, Shift and drag, scroll |
 | Play, pause | Space |
+| Change a number | Drag its name (Shift: faster, Alt: finer), or click it and type |
+| Change a gradient | Click to add a colour, drag to move it, double-click to change it, right-click to remove it |
 | Undo, redo, save | Ctrl or Cmd with Z, Shift+Z, S |
 
 ## Read on
