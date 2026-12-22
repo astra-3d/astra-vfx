@@ -11,14 +11,19 @@
 //! The processor never learns how many blocks there are; the card decides itself how much
 //! work comes next.
 
+mod drops;
 mod levels;
 mod pack;
+mod watch;
 
 use vfx_gpu::{Gpu, Kernel, Scan, Shader, Timer, Volume};
-use vfx_plan::{BLOCK, BODIES, FORCES, Frame, Gas, GasRoom, Plan, SPACE};
+use vfx_plan::{BLOCK, BODIES, FORCES, Frame, Gas, GasRoom, NodeId, Plan, SPACE};
 use wgpu::{BindGroup, Buffer, BufferUsages as Usage, CommandEncoder};
 
+use drops::Drops;
+pub use drops::Given;
 use levels::Levels;
+use watch::Watch;
 
 const GRID: &str = include_str!("shaders/grid.wgsl");
 /// Cells in a block, and blocks in the space.
@@ -91,10 +96,15 @@ impl Flow {
     }
     /// Does the next step. [`Self::prepare`] has to have seen the plan.
     pub fn step(&mut self, plan: &Plan) {
+        self.step_with(plan, &[]);
+    }
+    /// The same with the results of other nodes as they are after this step, for sources that
+    /// take them.
+    pub fn step_with(&mut self, plan: &Plan, given: &[(NodeId, Given)]) {
         let frame = plan.frame(self.next);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let mut timer = Timer::new(&self.gpu, 0);
-        self.record(&mut encoder, &frame, plan.seed(), &mut timer);
+        self.record(&mut encoder, &frame, given, plan.seed(), &mut timer);
         self.gpu.queue.submit([encoder.finish()]);
     }
     /// Records the next step, which has to be handed in before the one after it is recorded.
@@ -102,13 +112,23 @@ impl Flow {
         &mut self,
         encoder: &mut CommandEncoder,
         frame: &Frame,
+        given: &[(NodeId, Given)],
         seed: u32,
         timer: &mut Timer,
     ) {
         for (pool, gas) in self.pools.iter_mut().zip(&frame.gas) {
             debug_assert_eq!(pool.room.id, gas.id);
             pool.upload(&self.gpu, gas, frame.time, seed);
+            if gas.feeds.iter().any(|f| !f.from.is_empty()) {
+                let new = || Drops::new(&self.gpu, pool.room.blocks);
+                let drops = pool.drops.get_or_insert_with(new);
+                drops.upload(&self.gpu, &gas.feeds, given);
+            } else {
+                pool.drops = None;
+            }
             pool.record(encoder, timer);
+            let groups = &pool.halves[pool.now].groups;
+            pool.watch.record(encoder, groups, 24 * 4);
         }
         self.next += 1;
     }
@@ -128,6 +148,12 @@ impl Flow {
                 fire: pool.room.fire.clone(),
             }
         })
+    }
+    /// Whether a gas wanted more blocks than it can have, so that some of it is cut off. The
+    /// answer comes a few steps late, as nothing waits for it.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.pools.iter().any(|p| p.watch.is_full)
     }
     /// Waits for the card and tells how many blocks each gas has, and how many it wanted. For
     /// tests and measuring.
@@ -175,6 +201,8 @@ struct Pool {
     drift: Buffer,
     sides: Buffer,
     open: Buffer,
+    drops: Option<Drops>,
+    watch: Watch,
     /// What [`pack`] makes: numbers, shapes, sources, forces.
     lists: [Buffer; 4],
     kernels: Kernels,
@@ -283,6 +311,8 @@ impl Pool {
             drift,
             sides,
             open,
+            drops: None,
+            watch: Watch::new(gpu),
             lists,
             kernels,
             data,
@@ -328,6 +358,9 @@ impl Pool {
         {
             let pass = &mut timer.pass(encoder, "blocks");
             k.mark.run(pass, &d.mark, before, ALL);
+            if let Some(drops) = &self.drops {
+                drops.announce(pass, &self.lists[0], &self.marks);
+            }
             k.gather.times(pass, &d.gather, MAP / 256);
             self.scan.run(pass);
             k.place.times(pass, &d.place, MAP / 256);
@@ -342,6 +375,9 @@ impl Pool {
         }
         {
             let pass = &mut timer.pass(encoder, "feed");
+            if let Some(drops) = &self.drops {
+                drops.fall(pass, &self.lists[0], &self.halves[to]);
+            }
             k.feed.run(pass, &d.feed, groups, ALL);
             k.push.run(pass, &d.push, groups, ALL);
         }

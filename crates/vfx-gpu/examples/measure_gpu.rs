@@ -1,4 +1,4 @@
-//! How fast the ground is: `cargo run --release -p vfx-gpu --example measure`.
+//! How fast the ground is: `cargo run --release -p vfx-gpu --example measure_gpu`.
 use vfx_gpu::{Gpu, Scan, Sort, Timer};
 use wgpu::BufferUsages as Usage;
 

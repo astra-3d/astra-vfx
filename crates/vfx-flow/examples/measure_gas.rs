@@ -1,4 +1,4 @@
-//! How fast smoke and fire are: `cargo run --release -p vfx-flow --example measure`.
+//! How fast smoke and fire are: `cargo run --release -p vfx-flow --example measure_gas`.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let begin = std::time::Instant::now();
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             let frame = plan.frame(flow.next());
-            flow.record(&mut encoder, &frame, plan.seed(), &mut timer);
+            flow.record(&mut encoder, &frame, &[], plan.seed(), &mut timer);
             gpu.queue.submit([encoder.finish()]);
             let processor = begin.elapsed().as_secs_f64() * 1e3;
             times.entry("processor").or_default().push(processor);
@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         for step in 1..=plan.steps.unwrap_or(200) {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             let frame = plan.frame(flow.next());
-            flow.record(&mut encoder, &frame, plan.seed(), &mut timer);
+            flow.record(&mut encoder, &frame, &[], plan.seed(), &mut timer);
             gpu.queue.submit([encoder.finish()]);
             let ms: f64 = timer.read(&gpu)?.iter().map(|(_, ms)| ms).sum();
             if step % 25 == 0 {

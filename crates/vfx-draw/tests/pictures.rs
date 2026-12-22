@@ -1,6 +1,16 @@
 //! Draws small pictures and looks at their pixels.
-use vfx_draw::{Eye, Glow, Line, Shown, Stage, Target, Vec3};
+use vfx_draw::{Eye, Glow, Light, Line, Shine, Shown, Stage, Target, Vec3};
 use vfx_gpu::{Gpu, Lines, Points, Volume};
+
+/// One for all tests: some drivers do not survive that many are opened and closed at once.
+fn card() -> &'static Gpu {
+    static CARD: std::sync::OnceLock<Gpu> = std::sync::OnceLock::new();
+    CARD.get_or_init(|| {
+        let card = Gpu::headless();
+        card.expect("tests need a graphics card or a software driver")
+            .0
+    })
+}
 
 /// A multiple of 64, so rows have no gaps when they are copied.
 const SIDE: u32 = 128;
@@ -11,17 +21,19 @@ fn picture(eye: Eye, lines: &[Line], sparks: &[[f32; 8]]) -> Vec<[u8; 4]> {
 }
 /// And with white pieces of lines: one end, the width, the other end, and how they glow.
 fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -> Vec<[u8; 4]> {
-    all(eye, lines, sparks, pieces, None)
+    all(eye, lines, sparks, pieces, None, &[])
 }
-/// And with a block of 8 × 8 × 8 m around the middle, evenly full of smoke and flame.
+/// And with a block of 8 × 8 × 8 m around the middle, evenly full of smoke and flame, and with
+/// lights that shine on it.
 fn all(
     eye: Eye,
     lines: &[Line],
     sparks: &[[f32; 8]],
     pieces: &[[f32; 8]],
     fog: Option<[f32; 2]>,
+    lights: &[Light],
 ) -> Vec<[u8; 4]> {
-    let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
+    let gpu = card();
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let size = wgpu::Extent3d {
         width: SIDE,
@@ -47,67 +59,51 @@ fn all(
     let colors = [[0., 0., 1.], [1.; 3]];
     let mut stage = Stage::new(&gpu.device, format);
     stage.draw(&gpu.queue, &mut encoder, &target, eye, colors, lines);
-    if !sparks.is_empty() {
-        let words: Vec<u32> = sparks.as_flattened().iter().map(|v| v.to_bits()).collect();
-        let none = wgpu::BufferUsages::empty();
-        let points = Points {
-            data: gpu.upload("sparks", &words, none),
-            capacity: sparks.len() as u32,
-            first: 0,
-            count: sparks.len() as u32,
-            size: 0.1,
-            trail: 0.5,
-            colors: vec![[1.; 4]; 64],
-        };
-        let shown = Shown {
-            points: &[points],
-            ..Default::default()
-        };
-        let mut glow = Glow::new(&gpu.device, format);
-        glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
-    }
-    if !pieces.is_empty() {
-        let words: Vec<u32> = pieces.as_flattened().iter().map(|v| v.to_bits()).collect();
-        let lines = Lines {
-            data: gpu.upload("lines", &words, wgpu::BufferUsages::empty()),
-            count: pieces.len() as u32,
-            colors: vec![[1.; 4]; 64],
-        };
-        let shown = Shown {
-            lines: &[lines],
-            ..Default::default()
-        };
-        let mut glow = Glow::new(&gpu.device, format);
-        glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
-    }
-    if let Some([smoke, flame]) = fog {
-        let none = wgpu::BufferUsages::empty();
+    let none = wgpu::BufferUsages::empty();
+    let bits = |rows: &[[f32; 8]]| -> Vec<u32> {
+        rows.as_flattened().iter().map(|v| v.to_bits()).collect()
+    };
+    let points = (!sparks.is_empty()).then(|| Points {
+        data: gpu.upload("sparks", &bits(sparks), none),
+        capacity: sparks.len() as u32,
+        first: 0,
+        count: sparks.len() as u32,
+        size: 0.1,
+        trail: 0.5,
+        colors: vec![[1.; 4]; 64],
+    });
+    let lines = (!pieces.is_empty()).then(|| Lines {
+        data: gpu.upload("lines", &bits(pieces), none),
+        count: pieces.len() as u32,
+        colors: vec![[1.; 4]; 64],
+    });
+    let volume = fog.map(|[smoke, flame]| {
         let mut map = vec![0; 64 * 64 * 64];
         let place = 32 + 64 * (32 + 64 * 32);
         map[place] = 1;
         let half = |v: f32| u32::from(half_bits(v));
         let cell = [half(smoke), half(flame) << 16];
-        let volume = Volume {
+        let groups = gpu.upload("groups", &[1; 3], wgpu::BufferUsages::INDIRECT);
+        Volume {
             map: gpu.upload("map", &map, none),
             places: gpu.upload("places", &[place as u32], none),
             matter: gpu.upload("matter", &cell.repeat(512), none),
-            groups: (
-                gpu.upload("groups", &[1; 3], wgpu::BufferUsages::INDIRECT),
-                0,
-            ),
+            groups: (groups, 0),
             blocks: 1,
             cell: 1.,
             origin: [-260.; 3],
             smoke: vec![[0.5, 0.5, 0.5, 1.]; 64],
             fire: vec![[1., 0.3, 0., 1.]; 64],
-        };
-        let shown = Shown {
-            volumes: &[volume],
-            ..Default::default()
-        };
-        let mut glow = Glow::new(&gpu.device, format);
-        glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
-    }
+        }
+    });
+    let shown = Shown {
+        points: points.as_slice(),
+        lines: lines.as_slice(),
+        volumes: volume.as_slice(),
+        lights,
+    };
+    let mut glow = Glow::new(&gpu.device, format);
+    glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
     let pixels = gpu.buffer("pixels", SIDE * SIDE, wgpu::BufferUsages::empty());
     let copy = wgpu::TexelCopyBufferInfo {
         buffer: &pixels,
@@ -225,7 +221,7 @@ fn smoke_hides_what_is_behind_and_fire_glows() {
     let eye = Eye::framing([Vec3::splat(-6.), Vec3::splat(6.)]);
     let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
     let [none, smoke, fire] =
-        [[0., 0.], [1., 0.], [0.2, 1.]].map(|fog| all(eye, &[], &[], &[], Some(fog)));
+        [[0., 0.], [1., 0.], [0.2, 1.]].map(|fog| all(eye, &[], &[], &[], Some(fog), &[]));
     // The background is blue.
     assert_eq!(none, picture(eye, &[], &[]));
     let [r, g, b, _] = smoke[middle];
@@ -237,4 +233,52 @@ fn smoke_hides_what_is_behind_and_fire_glows() {
     assert!(r > 180 && r > g + 20 && g > b + 20, "{r} {g} {b}");
     // At the corner there is neither.
     assert!(smoke[0][0] < 10 && smoke[0][2] == 255, "{:?}", smoke[0]);
+}
+
+#[test]
+fn sparks_shine_before_smoke_and_not_behind_it() {
+    let eye = Eye {
+        yaw: 0.,
+        pitch: 0.,
+        distance: 14.,
+        target: Vec3::ZERO,
+    };
+    let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
+    let to_eye = (eye.position() - eye.target).normalize();
+    let red = |far: f32, fog| {
+        let [x, y, z] = (to_eye * far).to_array();
+        let spark = [x, y, z, 1., 0., 0., 0., 2.];
+        i32::from(all(eye, &[], &[spark], &[], fog, &[])[middle][0])
+    };
+    let smoke = Some([1., 0.]);
+    let without = i32::from(all(eye, &[], &[], &[], smoke, &[])[middle][0]);
+    assert!(red(-6., None) > 200, "seen through clear air");
+    let (before, behind) = (red(6., smoke), red(-6., smoke));
+    assert!(before > without + 60, "{before} {without}");
+    assert!((behind - without).abs() < 10, "{behind} {without}");
+}
+#[test]
+fn lamps_and_the_sun_light_smoke() {
+    let eye = Eye {
+        yaw: 0.,
+        pitch: 0.,
+        distance: 14.,
+        target: Vec3::ZERO,
+    };
+    let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
+    let to_eye = (eye.position() - eye.target).normalize();
+    let lit = |shine, color| {
+        let light = Light { shine, color };
+        all(eye, &[], &[], &[], Some([1., 0.]), &[light])[middle].map(i32::from)
+    };
+    let dark = lit(Shine::Sun(to_eye), [0.; 3]);
+    assert!(dark[0] < 40, "{dark:?}");
+    let green = lit(Shine::Sun(to_eye), [0., 1., 0.]);
+    assert!(green[1] > green[0] + 40, "{green:?}");
+    let away = lit(Shine::Sun(-to_eye), [0., 1., 0.]);
+    assert!(green[1] > away[1] + 20, "{green:?} {away:?}");
+    let sunny = all(eye, &[], &[], &[], Some([1., 0.]), &[])[middle].map(i32::from);
+    let red = lit(Shine::Lamp(to_eye * 7.), [600., 0., 0.]);
+    assert!(red[0] > sunny[0] + 30, "{red:?} {sunny:?}");
+    assert!((red[1] - sunny[1]).abs() < 10, "{red:?} {sunny:?}");
 }

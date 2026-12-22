@@ -3,7 +3,7 @@
 use crate::curves;
 use crate::document::Document;
 use crate::look::{self, IconText};
-use crate::parts::{button, changing, dashes, on_change};
+use crate::parts::{button, changing, choice, dashes, on_change};
 use astra::layout::{Align, Extent, SizeHint};
 use astra::reactive::{Signal, signal, untrack};
 use astra::render::Border;
@@ -11,8 +11,8 @@ use astra::ui::{
     ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget,
 };
 use astra::widgets::{
-    Button, ComboBox, Dialog, Dropdown, Dynamic, Flex, Label, MenuEntry, NumberField, ScrollArea,
-    TextCache, TextField, Tooltip,
+    Button, Dialog, Dropdown, Dynamic, Flex, Label, MenuEntry, NumberField, ScrollArea, TextCache,
+    TextField, Tooltip,
 };
 use astra::{Color, CursorIcon, Insets, Key, NamedKey, Point, PointerButton, Rect};
 use vfx_model::{Blend, Gradient, Holds, Kind, Node, NodeId, Property, Value};
@@ -291,8 +291,7 @@ fn row(
                     document.settle();
                 }
             });
-            let names: Vec<String> = names.iter().map(|n| (*n).into()).collect();
-            ComboBox::new(names, value).named(property.label).into()
+            choice(property.label, names, value)
         }
         Holds::Gradient(..) => blend(document, node, property),
         Holds::Curve(_) => {
@@ -376,10 +375,11 @@ fn blend(document: Document, node: &Node, property: &'static Property) -> Elemen
             document.settle();
         }
     });
-    let names = ["Even", "As light", "In steps"].map(String::from).to_vec();
-    ComboBox::new(names, value)
-        .named("How colours blend")
-        .into()
+    choice(
+        "How colours blend",
+        &["Even", "As light", "In steps"],
+        value,
+    )
 }
 
 /// Places after the point that suit a setting.

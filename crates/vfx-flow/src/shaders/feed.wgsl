@@ -60,6 +60,9 @@ fn feed(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     let p = step_.origin + (vec3<f32>(c) + 0.5) * step_.cell;
     var m = max(matter_in(at), vec4(0.));
     m = m * exp(-vec4(step_.fade, step_.cool, 0., 4.) * step_.dt);
+    // A little is lost however much there is, so that smoke has an end and does not become an
+    // ever larger and thinner veil that costs as much as all the rest.
+    m.x = max(m.x - 0.02 * step_.dt, 0.);
     for (var k = 0u; k < step_.feeds; k++) {
         let f = feeds[k];
         // Fuel cannot be seen. Smoke comes when it burns.

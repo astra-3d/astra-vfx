@@ -1,4 +1,4 @@
-//! How fast particles are: `cargo run --release -p vfx-spark --example measure`.
+//! How fast particles are: `cargo run --release -p vfx-spark --example measure_sparks`.
 use vfx_gpu::{Gpu, Timer};
 use vfx_model::{Effect, Kind, Value};
 use vfx_plan::Plan;

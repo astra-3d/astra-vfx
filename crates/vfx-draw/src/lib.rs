@@ -10,6 +10,7 @@ mod outline;
 mod stage;
 
 pub use eye::Eye;
+pub use fog::{Light, Shine};
 pub use glam::Vec3;
 pub use glow::{Glow, Shown};
 pub use outline::outline;

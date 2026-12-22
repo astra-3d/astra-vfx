@@ -205,7 +205,12 @@ impl Document {
         } else {
             format!("  ·  room for {} particles", grouped(most))
         };
-        format!("{nodes} nodes, {links} links{most}{changed}{waiting}")
+        let full = if self.player.is_full.get() {
+            "  ·  smoke is cut off: it needs larger cells"
+        } else {
+            ""
+        };
+        format!("{nodes} nodes, {links} links{most}{changed}{waiting}{full}")
     }
 
     fn show(self, effect: Rc<Effect>) {

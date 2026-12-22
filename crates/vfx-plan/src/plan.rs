@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use glam::Vec3;
 use vfx_model::{Curve, Effect, Gradient, Kind, Node, NodeId, Numbers};
 
-use crate::{Body, Bolt, Force, Gas, GasRoom, Strike};
+use crate::{Body, Bolt, Force, Gas, GasRoom, Light, Strike};
 
 /// Seconds from one step to the next.
 pub const STEP: f32 = 1. / 60.;
@@ -61,6 +61,8 @@ pub struct Frame {
     pub particles: Vec<Particles>,
     /// One for each of [`Plan::gas`], in the same order.
     pub gas: Vec<Gas>,
+    /// All *Light* nodes that are on.
+    pub lights: Vec<Light>,
 }
 
 /// What stays the same for a *Particles* node while the effect plays.
@@ -175,6 +177,7 @@ impl Plan {
             gas: on(effect, Kind::Gas)
                 .map(|n| Gas::new(effect, n, &numbers))
                 .collect(),
+            lights: Light::all(effect, &numbers),
         }
     }
     /// The lowest and highest corner of where most of it happens, for looking at it: all

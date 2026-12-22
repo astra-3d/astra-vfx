@@ -34,8 +34,10 @@ pub struct GasRoom {
 /// What comes into a gas in a step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Feed {
-    /// In all of these. Never empty.
+    /// In all of these.
     pub bodies: Vec<Body>,
+    /// Around the particles and lines of these nodes, sorted. Only one of the two can be empty.
+    pub from: Vec<NodeId>,
     /// Whether it comes from the skin, not from everywhere inside.
     pub skin: bool,
     /// How much.
@@ -44,7 +46,7 @@ pub struct Feed {
     pub heat: f32,
     /// How much of it can burn.
     pub fuel: f32,
-    /// How fast, outwards, in m/s.
+    /// How fast, outwards, in m/s. Only from shapes.
     pub speed: f32,
 }
 
@@ -78,7 +80,11 @@ impl GasRoom {
         let numbers = Numbers::at(effect, 0.);
         let rooms = on(effect, Kind::Gas).map(|node| {
             let feeds = feeds(effect, node, &numbers);
-            let boxes = feeds.iter().flat_map(|f| &f.bodies).map(Body::bounds);
+            let from = feeds.iter().flat_map(|f| &f.from);
+            let from = from.filter_map(|id| effect.node(*id));
+            let far = from.flat_map(|n| reach(effect, n, &numbers));
+            let near = feeds.iter().flat_map(|f| &f.bodies).cloned();
+            let boxes = near.chain(far).map(|b| b.bounds());
             let around = boxes.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]);
             let [low, high] = around.unwrap_or([Vec3::ZERO; 2]);
             let side = (BLOCK * SPACE) as f32;
@@ -136,8 +142,13 @@ fn feeds(effect: &Effect, node: &Node, numbers: &Numbers) -> Vec<Feed> {
     let feeds = linked(effect, node.id(), "sources").filter_map(|n| {
         let bodies = bodies(effect, n, "shapes", numbers);
         let number = |key| numbers.get(n.id(), key).unwrap_or_default();
-        (!bodies.is_empty()).then(|| Feed {
+        let results = linked(effect, n.id(), "points").chain(linked(effect, n.id(), "lines"));
+        let mut from: Vec<_> = results.map(Node::id).collect();
+        from.sort_unstable_by_key(|id| id.0);
+        from.dedup();
+        (!bodies.is_empty() || !from.is_empty()).then(|| Feed {
             bodies,
+            from,
             skin: n.choice("from") == Some("Skin"),
             amount: number("amount"),
             heat: number("heat"),
@@ -146,6 +157,13 @@ fn feeds(effect: &Effect, node: &Node, numbers: &Numbers) -> Vec<Feed> {
         })
     });
     feeds.collect()
+}
+/// The shapes between which the particles or the lightning of a node are, more or less.
+fn reach(effect: &Effect, node: &Node, numbers: &Numbers) -> Vec<Body> {
+    let ends = ["start", "end"].map(|key| bodies(effect, node, key, numbers));
+    let sources = linked(effect, node.id(), "sources");
+    let begin = sources.flat_map(|n| bodies(effect, n, "shapes", numbers));
+    ends.into_iter().flatten().chain(begin).collect()
 }
 fn colors(effect: &Effect, node: &Node, key: &str, other: fn(f32) -> [f32; 3]) -> Vec<[f32; 4]> {
     let gradient = linked(effect, node.id(), key).find_map(|n| n.gradient("colors"));

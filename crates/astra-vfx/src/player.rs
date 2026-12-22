@@ -3,7 +3,8 @@
 use astra::reactive::{Signal, batch, signal};
 use std::sync::Arc;
 use std::time::Duration;
-use vfx_flow::Flow;
+use vfx_draw::{Light, Shine};
+use vfx_flow::{Flow, Given};
 use vfx_gpu::{Gpu, Lines, Points, Volume};
 use vfx_model::Effect;
 use vfx_plan::{Plan, STEP};
@@ -26,6 +27,40 @@ pub struct Moment {
     pub step: u32,
 }
 
+/// Whether the machine can make up for lost time. Where steps take long, more of them for a
+/// late frame make the next one later still, and it never comes out of that again. So it is
+/// tried, and if the next frame took longer for it, there is one step a frame for a while.
+#[derive(Clone, Copy, Default)]
+struct Pace {
+    /// How long the last frame took, and whether more steps than usual were done in it.
+    last: Duration,
+    more: bool,
+    /// So many frames are left without trying again.
+    rest: u32,
+}
+impl Pace {
+    const REST: u32 = 90;
+    fn is_worse(self, took: Duration) -> bool {
+        self.more && took > self.last.mul_f32(1.2)
+    }
+    fn most(self, took: Duration) -> u32 {
+        if self.rest > 0 || self.is_worse(took) {
+            1
+        } else {
+            CATCH_UP
+        }
+    }
+    fn went(&mut self, took: Duration, steps: u32, speed: f32) {
+        self.rest = if self.is_worse(took) {
+            Self::REST
+        } else {
+            self.rest.saturating_sub(1)
+        };
+        self.last = took;
+        self.more = steps as f32 > speed.max(1.);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Player {
     pub plan: Signal<Arc<Plan>>,
@@ -33,6 +68,9 @@ pub struct Player {
     pub moment: Signal<Moment>,
     /// The time of the last frame, and what was left over of it.
     clock: Signal<Option<(Duration, f32)>>,
+    pace: Signal<Pace>,
+    /// Whether some smoke is cut off, as there is no room for it.
+    pub is_full: Signal<bool>,
     /// Whether it starts over at its end.
     pub looping: Signal<bool>,
     /// Seconds of the effect in a second.
@@ -47,6 +85,8 @@ impl Player {
             playing: signal(true),
             moment: signal(Moment::default()),
             clock: signal(None),
+            pace: signal(Pace::default()),
+            is_full: signal(false),
             looping: signal(true),
             speed: signal(1.),
             exact: signal(false),
@@ -120,7 +160,10 @@ impl Player {
         let left = (passed - due as f32 * STEP).clamp(0., STEP);
         batch(|| {
             self.clock.set(Some((now, left)));
-            let steps = due.min((CATCH_UP as f32 * speed.max(1.)) as u32);
+            let most = self.pace.get_untracked().most(now.saturating_sub(last));
+            let steps = due.min((most as f32 * speed.max(1.)) as u32);
+            self.pace
+                .update(|p| p.went(now.saturating_sub(last), steps, speed));
             if steps == 0 {
                 return;
             }
@@ -145,8 +188,11 @@ pub struct Results {
     pub points: Vec<Points>,
     pub lines: Vec<Lines>,
     pub volumes: Vec<Volume>,
+    pub lights: Vec<Light>,
     /// Whether smoke is still on its way there.
     pub is_behind: bool,
+    /// Whether there is more smoke than there is room for.
+    pub is_full: bool,
 }
 
 /// The solvers, which live on the graphics card.
@@ -188,12 +234,49 @@ impl Solvers {
         }
         self.flow.skip(to.step);
         let due = to.step - self.flow.next();
-        for _ in 0..if exact { due } else { due.min(AT_ONCE) } {
-            self.flow.step(plan);
-        }
+        let due = if exact { due } else { due.min(AT_ONCE) };
         if edited {
             self.plan = Some(Arc::clone(plan));
             self.bolts.prepare(plan);
+        }
+        // Where smoke comes from sparks or lightning, these wait for it.
+        let mut feeds = plan.frame(0).gas.into_iter().flat_map(|g| g.feeds);
+        let step = if feeds.any(|f| !f.from.is_empty()) {
+            let end = self.flow.next() + due;
+            let mut edited = edited;
+            for step in self.flow.next() + 1..=end {
+                self.others(plan, Moment { step, ..to }, edited);
+                edited = false;
+                let points = plan.particles.iter().map(|r| r.id);
+                let points = points.zip(self.sparks.points().map(Given::Points));
+                let lines = plan.bolts.iter().map(|b| b.id);
+                let lines = lines.zip(self.bolts.lines().map(Given::Lines));
+                let given: Vec<_> = points.chain(lines).collect();
+                self.flow.step_with(plan, &given);
+            }
+            self.others(plan, Moment { step: end, ..to }, edited);
+            end
+        } else {
+            for _ in 0..due {
+                self.flow.step(plan);
+            }
+            self.others(plan, to, edited);
+            to.step
+        };
+        let points: Vec<_> = self.sparks.points().collect();
+        let lines: Vec<_> = self.bolts.lines().collect();
+        Results {
+            lights: lights(plan, step, &points, &lines),
+            points,
+            lines,
+            volumes: self.flow.volumes().collect(),
+            is_behind: self.flow.next() < to.step,
+            is_full: self.flow.is_full(),
+        }
+    }
+    /// Brings sparks and lightning to a moment.
+    fn others(&mut self, plan: &Plan, to: Moment, edited: bool) {
+        if edited {
             // As if it had been played like this from the beginning. Where that is too much
             // at once, those that are there play on, and only new ones are as the edit says.
             if self.sparks.seek(plan, to.step) {
@@ -211,13 +294,41 @@ impl Solvers {
             self.sparks.step(plan);
         }
         self.bolts.go(plan, to.step);
-        Results {
-            points: self.sparks.points().collect(),
-            lines: self.bolts.lines().collect(),
-            volumes: self.flow.volumes().collect(),
-            is_behind: self.flow.next() < to.step,
+    }
+}
+
+/// The lights of a step, with the results of the solvers for those that shine with them.
+fn lights(plan: &Plan, step: u32, points: &[Points], lines: &[Lines]) -> Vec<Light> {
+    // Only smoke is lit so far.
+    if plan.gas.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for light in plan.frame(step).lights {
+        let mut add = |shine| {
+            out.push(Light {
+                shine,
+                color: light.color,
+            });
+        };
+        match &light.shine {
+            vfx_plan::Shine::Sun(way) => add(Shine::Sun(*way)),
+            vfx_plan::Shine::Lamp(place) => add(Shine::Lamp(*place)),
+            vfx_plan::Shine::Results(ids) => {
+                for (room, p) in plan.particles.iter().zip(points) {
+                    if ids.contains(&room.id) {
+                        add(Shine::Points(p.clone()));
+                    }
+                }
+                for (bolt, l) in plan.bolts.iter().zip(lines) {
+                    if ids.contains(&bolt.id) {
+                        add(Shine::Lines(l.clone()));
+                    }
+                }
+            }
         }
     }
+    out
 }
 
 #[cfg(test)]
@@ -236,6 +347,26 @@ mod tests {
             let step = player.moment.get_untracked().step;
             assert!((59..=60).contains(&step), "{rate}: {step}");
         }
+    }
+    /// A machine that takes 25 ms for each step, on a screen with 60 frames a second.
+    #[test]
+    fn slow_steps_make_it_play_slower_and_not_stutter() {
+        let effect = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
+        let player = Player::new(&(effect.effect)());
+        let step = || player.moment.get_untracked().step;
+        let (mut now, mut slow) = (Duration::from_secs(1), 0);
+        for frame in 0..120 {
+            let before = step();
+            player.tick(now);
+            let work = Duration::from_millis(25) * (step() - before) + Duration::from_millis(5);
+            let screen = Duration::from_secs(1) / 60;
+            let took = screen * work.as_nanos().div_ceil(screen.as_nanos()) as u32;
+            now += took;
+            slow += u32::from(frame > 5 && took > screen * 2);
+        }
+        // Now and then it tries again whether it can go faster.
+        assert!(slow <= 3, "{slow} frames were late");
+        assert!(step() > 100, "{}", step());
     }
     #[test]
     fn one_can_jump_loop_and_slow_down() {
@@ -312,5 +443,26 @@ mod tests {
         player.moment.update(|m| m.step = end - 1);
         player.tick(Duration::from_secs(101));
         assert_eq!(player.moment.get_untracked(), Moment { run: 1, step: 0 });
+    }
+
+    /// Smoke along lightning is the same however one comes to a moment.
+    #[test]
+    fn smoke_from_lightning_is_the_same_after_a_jump() {
+        let example = EXAMPLES.iter().find(|e| e.name == "Thunderstorm").unwrap();
+        let plan = Arc::new(Plan::new(&(example.effect)()));
+        let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
+        let mut solvers = Solvers::new(gpu.clone());
+        let mut at = |step, run| {
+            let r = solvers.go(&plan, Moment { step, run }, true, true);
+            assert!(!r.is_behind);
+            let mut words = gpu.read(&r.volumes[0].matter).unwrap();
+            words.truncate(solvers.flow.filled().unwrap()[0][0] as usize * 1024);
+            words
+        };
+        for step in 1..12 {
+            at(step, 0);
+        }
+        let played = at(12, 0);
+        assert!(played == at(12, 1));
     }
 }

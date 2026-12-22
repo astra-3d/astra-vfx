@@ -46,4 +46,11 @@
 | 2026-12-23 | Sources are uneven, by smooth random numbers from the seed. | A perfectly even source makes a perfectly round cloud, which nothing in nature is. |
 | 2026-12-23 | Soot glows with the colours of fire while it burns, and reflects light only after that. | Drawn as two things on top of each other, grey smoke hid the flames. |
 | 2026-12-23 | Forces push air only where there is smoke, heat or fuel. | Gravity would otherwise make a wind that blows everything down. |
+| 2026-12-23 | Where a second step in a frame makes the next frame later, there is one a frame for a while. | A late frame asked for more steps, which made the next one later still: smoke stuttered and never came out of it. Now it plays a little slower instead. |
+| 2026-12-23 | A little smoke is lost however thin it is, and air with less than 2 % of smoke gets no blocks. | A third to a half of all blocks held a veil that nobody saw. |
+| 2026-12-23 | Fire lights smoke by one sum for each block, gathered from the 125 blocks around. | Fire is soft and large, so its light may be coarse. It costs one pass over blocks, not over cells. |
+| 2026-12-23 | Of all particles or pieces of lines, 24 spread evenly over them stand for the light of all. | The card picks them itself, and the cost does not grow with their number. |
+| 2026-12-23 | Drawing smoke also gives the distances at which a quarter, a half and three quarters of what is behind are hidden. | So sparks and lightning find their place in smoke with one read, in any number, without sorting. |
+| 2026-12-23 | Particles and lines leave marks in cells, of which the largest counts, and cells soak them up. | Many can touch one cell at once. A largest whole number does not depend on the order, so results repeat. |
+| 2026-12-23 | Where smoke comes from sparks or lightning, these wait for it. | Every step of the smoke needs them as they were in that step. |
 | 2026-12-23 | Smoke is drawn at half the size, with a start of its own for each pixel. | It is soft, so it hardly shows, and there are a quarter of the pixels. |

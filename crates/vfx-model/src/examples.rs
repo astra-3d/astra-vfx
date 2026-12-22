@@ -146,7 +146,13 @@ fn fireball() -> Effect {
         Kind::Gas,
         "Fire",
         [470., 0.],
-        &[("spread", 7.), ("swirl", 0.6), ("fade", 0.4), ("cool", 1.)],
+        &[
+            ("cell", 0.06),
+            ("spread", 7.),
+            ("swirl", 0.3),
+            ("fade", 0.4),
+            ("cool", 1.),
+        ],
     );
     let sparks = b.node(
         Kind::Particles,
@@ -185,6 +191,37 @@ fn thunderstorm() -> Effect {
         [0., 0.],
         &[("width", 30.), ("height", 5.), ("depth", 20.), ("y", 25.)],
     );
+    let heap = b.node(
+        Kind::Shape,
+        "Heap",
+        [0., 450.],
+        &[
+            ("width", 16.),
+            ("height", 11.),
+            ("depth", 13.),
+            ("x", -4.),
+            ("y", 28.),
+        ],
+    );
+    let tower = b.node(
+        Kind::Shape,
+        "Tower",
+        [0., 600.],
+        &[
+            ("width", 9.),
+            ("height", 13.),
+            ("depth", 9.),
+            ("x", 5.),
+            ("y", 30.),
+            ("z", -2.),
+        ],
+    );
+    let churn = b.node(
+        Kind::Turbulence,
+        "Churn",
+        [470., 520.],
+        &[("strength", 1.5)],
+    );
     let ground = b.node(
         Kind::Shape,
         "Ground",
@@ -214,7 +251,7 @@ fn thunderstorm() -> Effect {
         Kind::Source,
         "Scorch",
         [470., 330.],
-        &[("heat", 1.), ("amount", 0.2)],
+        &[("heat", 0.3), ("amount", 0.03)],
     );
     let flash = b.node(Kind::Light, "Flash", [470., 190.], &[("strength", 400.)]);
     let gas = b.node(
@@ -226,6 +263,9 @@ fn thunderstorm() -> Effect {
     let scene = b.node(Kind::Scene, "Scene", [940., 60.], &[]);
     b.link(&[
         (cloud, "shape", vapour, "shapes"),
+        (heap, "shape", vapour, "shapes"),
+        (tower, "shape", vapour, "shapes"),
+        (churn, "force", gas, "forces"),
         (cloud, "shape", bolt, "start"),
         (ground, "shape", bolt, "end"),
         (electric, "color", bolt, "color"),

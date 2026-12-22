@@ -94,7 +94,7 @@ fn flow_sharp(p: vec3<f32>, axis: u32) -> f32 {
     let side = vec3<i32>(f >= vec3(0.5));
     let near = u32(side.x + 2 * side.y + 4 * side.z);
     // A little more than was lost brings small swirls back.
-    let blur = f * (1. - f) * 0.5 + step_.swirl * 0.05;
+    let blur = f * (1. - f) * 0.5 + step_.swirl * 0.02;
     for (var k = 0u; k < 3u; k++) {
         let beyond = flow_in(old(c + side + axis_of(k) * (2 * side[k] - 1)), axis);
         sum -= (beyond + v[near ^ (1u << k)] - 2. * v[near]) * blur[k];

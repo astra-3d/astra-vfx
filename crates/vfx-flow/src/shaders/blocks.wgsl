@@ -27,7 +27,8 @@ fn mark(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     let first = block_at(places_old[block]) * 8;
     let m = vec4(unpack2x16float(matter_old[at].x), unpack2x16float(matter_old[at].y));
     // Air that is only warm is let go: it cannot be seen, and there would be a lot of it.
-    if any(m > vec4(0.008, 0.15, 0.02, 0.03)) {
+    // The same for smoke that is so thin that nobody sees it.
+    if any(m > vec4(0.02, 0.15, 0.02, 0.03)) {
         let v = vec3(unpack2x16float(flow_old[at].x), unpack2x16float(flow_old[at].y).x);
         let far = clamp(v * step_.dt / step_.cell, vec3(-24.), vec3(24.));
         let c = first + cell_of(at);

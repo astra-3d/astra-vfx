@@ -214,6 +214,8 @@ fn stage(document: Document) -> Element {
     let round = signal(0_u32);
     let is_behind = Arc::new(AtomicBool::new(false));
     let is_waiting = Arc::clone(&is_behind);
+    let is_full = Arc::new(AtomicBool::new(false));
+    let was_full = Arc::clone(&is_full);
     let view = Viewport::new(
         "3D view",
         move |cx| {
@@ -258,6 +260,7 @@ fn stage(document: Document) -> Element {
                     .solvers
                     .go(&scene.plan, scene.moment, scene.playing, scene.exact);
                 is_behind.store(r.is_behind, Ordering::Relaxed);
+                is_full.store(r.is_full, Ordering::Relaxed);
                 let (queue, encoder, eye) = (&gpu.queue, frame.encoder, scene.eye);
                 d.stage
                     .draw(queue, encoder, &target, eye, colors, &scene.lines);
@@ -265,6 +268,7 @@ fn stage(document: Document) -> Element {
                     points: &r.points,
                     lines: &r.lines,
                     volumes: &r.volumes,
+                    lights: &r.lights,
                 };
                 d.glow.draw(queue, encoder, &target, eye, shown);
             }
@@ -272,6 +276,8 @@ fn stage(document: Document) -> Element {
     )
     .on_event(move |cx, event| {
         if let Event::AnimationFrame { elapsed } = event {
+            let is_full = was_full.load(Ordering::Relaxed);
+            document.player.is_full.set_if_changed(is_full);
             if untrack(|| document.player.moves()) {
                 document.player.tick(*elapsed);
                 // Also when no step was due, or it would stand still until the next event.

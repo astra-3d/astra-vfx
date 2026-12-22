@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use vfx_gpu::{Gpu, Lines, Points, Volume};
 
-use crate::fog::Fog;
+use crate::fog::{Fog, Light};
 use crate::{Eye, Target};
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -31,6 +31,8 @@ pub struct Shown<'a> {
     pub lines: &'a [Lines],
     /// Smoke and fire.
     pub volumes: &'a [Volume],
+    /// What shines on smoke.
+    pub lights: &'a [Light],
 }
 
 /// Draws particles and lines that shine, smoke and fire, on top of what is there.
@@ -58,6 +60,10 @@ struct Pictures {
     develop: wgpu::BindGroup,
     /// Smoke at half the size, and reading it.
     fog: (wgpu::TextureView, wgpu::BindGroup),
+    /// Where smoke hides what is behind it.
+    hidden: wgpu::TextureView,
+    /// One pixel, which is never drawn on.
+    nothing: wgpu::TextureView,
 }
 
 impl Glow {
@@ -184,6 +190,8 @@ impl Glow {
             develop: bind(&self.develop, &[(0, &views[0]), (1, &views[1])]),
             views,
             fog: (fog, fog_data),
+            hidden: picture(1),
+            nothing: picture(31),
         }
     }
 
@@ -196,12 +204,14 @@ impl Glow {
         encoder: &mut wgpu::CommandEncoder,
         target: &Target<'_>,
         eye: Eye,
-        Shown {
+        shown: Shown<'_>,
+    ) {
+        let Shown {
             points,
             lines,
             volumes,
-        }: Shown<'_>,
-    ) {
+            ..
+        } = shown;
         let is_dark = points.iter().all(|p| p.count == 0) && lines.iter().all(|l| l.count == 0);
         if is_dark && volumes.is_empty() {
             return;
@@ -217,8 +227,21 @@ impl Glow {
             let gpu = Gpu::new(self.device.clone(), queue.clone());
             let fog = self.fog.get_or_insert_with(|| Fog::new(&gpu, LIGHT));
             let half = size.map(|v| (v / 2).max(1));
-            fog.draw(&gpu, encoder, &pictures.fog.0, half, eye, volumes);
+            fog.draw(
+                &gpu,
+                encoder,
+                [&pictures.fog.0, &pictures.hidden],
+                half,
+                eye,
+                shown,
+            );
         }
+        // Without smoke nothing is hidden, and an empty picture says so.
+        let hidden = if volumes.is_empty() {
+            &pictures.nothing
+        } else {
+            &pictures.hidden
+        };
         while self.looks.len() < points.len() + lines.len() {
             self.looks
                 .push(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -263,10 +286,15 @@ impl Glow {
                     queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
                     let entry = |binding, buffer: &wgpu::Buffer| (binding, buffer.clone());
                     let entries = [entry(0, buffer), entry(binding, data)];
-                    let entries = entries.each_ref().map(|(binding, b)| wgpu::BindGroupEntry {
+                    let [a, b] = entries.each_ref().map(|(binding, b)| wgpu::BindGroupEntry {
                         binding: *binding,
                         resource: b.as_entire_binding(),
                     });
+                    let smoke = wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(hidden),
+                    };
+                    let entries = [a, b, smoke];
                     let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("what shines"),
                         layout: &pipeline.get_bind_group_layout(0),

@@ -4,13 +4,13 @@
 use crate::bars::SPEEDS;
 use crate::document::{Document, key};
 use crate::look::{self, IconText};
-use crate::parts::{button, changing, on_change, trace};
+use crate::parts::{button, changing, choice, on_change, trace};
 use astra::layout::{Extent, SizeHint};
 use astra::reactive::{signal, untrack};
 use astra::ui::{
     ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget,
 };
-use astra::widgets::{ComboBox, TextCache};
+use astra::widgets::TextCache;
 use astra::{CursorIcon, Key, NamedKey, Point, PointerButton, Rect};
 use std::rc::Rc;
 use vfx_model::{Carries, Effect, Kind, NodeId, Numbers};
@@ -44,7 +44,7 @@ pub fn timeline(document: Document) -> Element {
             index.set_if_changed(i);
         }
     });
-    let names = SPEEDS.map(|(name, _)| name.to_owned()).to_vec();
+    let names = SPEEDS.map(|(name, _)| name);
     let children = [
         button(look::START, "From the beginning", move |_| player.restart()),
         button(look::BACK, "One step back  ·  ,", move |_| {
@@ -61,7 +61,7 @@ pub fn timeline(document: Document) -> Element {
             "Start over at the end  ·  L",
             move |_| player.looping.update(|l| *l = !*l),
         ),
-        ComboBox::new(names, index).named("Speed").into(),
+        choice("Speed", &names, index),
     ];
     let line = Timeline {
         document,

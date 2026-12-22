@@ -227,6 +227,7 @@ pub const TIDY: Icon = outline("\u{e67d}");
 pub const NOTE: Icon = outline("\u{e349}");
 pub const START: Icon = outline("\u{e5a5}");
 pub const END: Icon = outline("\u{e5a7}");
+pub const DOWN: Icon = outline("\u{e136}");
 pub const BACK: Icon = outline("\u{e139}");
 pub const NEXT: Icon = outline("\u{e13b}");
 pub const LOOP: Icon = outline("\u{e3f9}");

@@ -27,6 +27,8 @@ struct Spark {
 @group(0) @binding(0) var<uniform> look: Look;
 @group(0) @binding(1) var<storage, read> sparks: array<Spark>;
 @group(0) @binding(3) var<storage, read> pieces: array<Piece>;
+// Where smoke hides what is behind it, as fog.wgsl has it. All 0 where there is none.
+@group(0) @binding(4) var hidden: texture_2d<f32>;
 
 struct Streak {
     @builtin(position) at: vec4<f32>,
@@ -41,6 +43,28 @@ struct Streak {
 fn seen(p: vec3<f32>) -> vec3<f32> {
     let to = p - look.position.xyz;
     return vec3(dot(to, look.right.xyz), dot(to, look.up.xyz), dot(to, look.forward.xyz));
+}
+
+// The share of light that comes through the smoke from a place at `at` in the picture.
+fn comes_through(place: vec3<f32>, at: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(hidden));
+    let spot = clamp((at * vec2(0.5, -0.5) + 0.5) * size, vec2(0.), size - 1.);
+    let h = textureLoad(hidden, vec2<i32>(spot), 0);
+    if h.x == 0. {
+        // Hardly any smoke, wherever it is.
+        return 1.;
+    }
+    // One over each distance; where it is not reached, the end comes next.
+    let far = distance(place, look.position.xyz);
+    var share = 1.;
+    share = mix(share, select(1. - h.w, 0.75, h.y > 0.), smoothstep(0.94, 1.02, far * h.x));
+    if h.y > 0. {
+        share = mix(share, select(1. - h.w, 0.5, h.z > 0.), smoothstep(0.98, 1.02, far * h.y));
+    }
+    if h.z > 0. {
+        share = mix(share, 1. - h.w, smoothstep(0.98, 1.06, far * h.z));
+    }
+    return share;
 }
 
 @vertex
@@ -80,7 +104,8 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     // The last ones do not vanish at once.
     let light = color.rgb * share * share * min(left * 8., 1.) * 9. / (1. + long * 0.12);
     let wide = vec2(look.position.w / look.right.w, 1.);
-    return Streak(vec4(at * wide / look.up.w, 0., 1.), light, spot, long);
+    let shown = light * comes_through(s.place, p * wide / look.up.w);
+    return Streak(vec4(at * wide / look.up.w, 0., 1.), shown, spot, long);
 }
 
 @fragment
@@ -127,7 +152,9 @@ fn line_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
     let spot = vec2(select(2., -long - 2., i >= 2u), f32(i & 1u) * 4. - 2.);
     let at = p + (along * spot.x + across * spot.y) * radius;
     let wide = vec2(look.position.w / look.right.w, 1.);
-    return Streak(vec4(at * wide / look.up.w, 0., 1.), color.rgb * glow.y * real / radius * 24., spot, long);
+    let shown = comes_through((l.a + l.b) * 0.5, (p + q) * 0.5 * wide / look.up.w);
+    let light = color.rgb * glow.y * real / radius * 24. * shown;
+    return Streak(vec4(at * wide / look.up.w, 0., 1.), light, spot, long);
 }
 // Each end fades in just as the next piece fades out there. So pieces add up to one even line,
 // without knots where they meet.
