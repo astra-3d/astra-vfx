@@ -24,7 +24,7 @@ Each step ends with something that can be used and measured. Those that need les
 | Step | What | Why here | State |
 |---|---|---|---|
 | 1 | **Document**: nodes, links, settings, values over time, files; a window that shows and edits the graph | Everything reads it | done |
-| 2 | **Ground**: memory pools, counting, sorting and timing on the graphics card, tested on three systems; the viewport | Every solver stands on it, and it decides how fast all of them can be | next |
+| 2 | **Ground**: memory pools, counting, sorting and timing on the graphics card, tested on three systems; the viewport | Every solver stands on it, and it decides how fast all of them can be | begun |
 | 3 | **Sparks**: particles, trails, lightning, light; the panel for settings; picture sheets | The shortest way from a graph to a spell in a game | |
 | 4 | **Gas**: smoke, fire, explosions; the grid, the pressure solver, drawing of volumes | Needs the grid, but no surface | |
 | 5 | **Liquid**: water to lava, surfaces, foam and spray | Needs the grid, the pressure solver and particles together | |

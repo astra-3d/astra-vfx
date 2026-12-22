@@ -1,0 +1,18 @@
+[package]
+name = "vfx-gpu"
+description = "What every solver of Astra VFX needs on the graphics card: counting, sorting, timing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = "1"
+pollster = "0.4"
+# The same as in Astra, whose device computes here.
+wgpu = "31.0.1"
+
+[lints]
+workspace = true
