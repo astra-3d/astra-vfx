@@ -228,8 +228,8 @@ impl Glow {
         let groups: Vec<_> = all
             .map(
                 |((pipeline, binding, data, count, colors, mut look), buffer)| {
-                    for (to, [r, g, b]) in look.colors.iter_mut().zip(colors) {
-                        *to = [*r, *g, *b, 1.];
+                    for (to, color) in look.colors.iter_mut().zip(colors) {
+                        *to = *color;
                     }
                     queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
                     let entry = |binding, buffer: &wgpu::Buffer| (binding, buffer.clone());

@@ -3,18 +3,19 @@
 //! Moving around, selecting and dragging cards is the canvas of Astra. Cards, pins and wires
 //! are ours, for a look and for inputs with many wires that its own graph does not have.
 
-use crate::board::{Board, PinAt, Wire, targets};
+use crate::board::{Board, Card, PinAt, Wire, targets};
 use crate::document::{Document, Edit};
 use crate::look::{self, IconText, card, text};
+use crate::window::{DETAILS, LIBRARY};
 use astra::canvas::{Camera, Canvas, Frame, Selection};
 use astra::render::{Border, DisplayList};
 use astra::style::CanvasStyle;
 use astra::ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
-use astra::widgets::{SearchPalette, TextCache};
+use astra::widgets::{Dialog, Dropdown, MenuEntry, SearchPalette, TextCache};
 use astra::{Color, CursorIcon, Key, NamedKey, Point, PointerButton, Rect, Vec2};
 use std::cell::RefCell;
 use std::rc::Rc;
-use vfx_model::{Carries, Kind, Link, Target};
+use vfx_model::{Carries, Kind, Link, NodeId, Target};
 
 /// How near the pointer has to be to a pin and to a wire, in pixels of the screen.
 const NEAR_PIN: f32 = 10.;
@@ -39,6 +40,9 @@ pub struct GraphView {
     wiring: Shared,
     /// Space is down, and nothing else has happened since.
     tapping: bool,
+    /// A note that is moved with all that lies in it, or made larger.
+    carried: Option<NodeId>,
+    sized: Option<NodeId>,
 }
 
 /// The curve of a wire.
@@ -108,6 +112,9 @@ fn draw_card(
     texts: &mut Texts,
 ) {
     let c = &board.cards[at];
+    if c.kind == Kind::Note {
+        return;
+    }
     let (r, z) = (f.rect(c.key(), c.rect), f.camera.zoom());
     let selected = f.selected.contains(&c.key());
     let radius = card::RADIUS * z;
@@ -194,8 +201,66 @@ fn draw_card(
     }
 }
 
-fn draw(cx: &mut PaintCx<'_>, board: &Board, f: &Frame<'_>, w: &Wiring, texts: &mut Vec<Texts>) {
+/// A frame with a title, below everything else.
+fn draw_note(cx: &mut PaintCx<'_>, c: &Card, f: &Frame<'_>, texts: &mut Texts) {
     let z = f.camera.zoom();
+    // The canvas moves its title, and the rest goes along.
+    let bar = f.rect(c.key(), c.grip());
+    let r = Rect::from_xywh(bar.x(), bar.y(), c.rect.width() * z, c.rect.height() * z);
+    if !r.overlaps(f.viewport) {
+        return;
+    }
+    let radius = card::RADIUS * z;
+    let (icon, color) = look::icon(Kind::Note);
+    cx.list()
+        .fill_rounded_rect(r, radius, color.with_alpha(0.07));
+    let edge = if f.selected.contains(&c.key()) {
+        look::SELECTED
+    } else {
+        color.with_alpha(0.22)
+    };
+    let edge = Border::new((1.2 * z).max(1.), edge);
+    cx.list().stroke_rounded_rect(r, radius, edge);
+    if z < DETAIL {
+        return;
+    }
+    let middle = Point::new(r.x() + card::SIDE * z, bar.center().y);
+    texts.icon.paint(cx, icon, middle, 17. * z, color);
+    let room = (r.width() - (card::NAME + 8.) * z).max(0.);
+    let title = texts
+        .title
+        .get_elided(cx.fonts(), &c.name, &look::title(z), room);
+    let y = (bar.center().y - title.size().height / 2.).round();
+    cx.list()
+        .text(Point::new(r.x() + card::NAME * z, y), &title, look::TITLE);
+    // The corner that makes it larger.
+    for i in 1..=2_u8 {
+        let by = f32::from(i) * 5. * z;
+        let (x, y) = (r.max.x - 3. * z, r.max.y - 3. * z);
+        cx.list().line(
+            Point::new(x - by, y),
+            Point::new(x, y - by),
+            1.,
+            look::LABEL,
+        );
+    }
+}
+
+fn draw(
+    cx: &mut PaintCx<'_>,
+    board: &Board,
+    f: &Frame<'_>,
+    w: &Wiring,
+    (texts, notes): &mut (Vec<Texts>, Vec<Texts>),
+) {
+    let z = f.camera.zoom();
+    let all = board.cards.iter().take_while(|c| c.kind == Kind::Note);
+    for (i, c) in all.enumerate() {
+        if notes.len() <= i {
+            notes.push(Texts::default());
+        }
+        draw_note(cx, c, f, &mut notes[i]);
+    }
     let shown = |i: usize| f.rect(board.cards[i].key(), board.cards[i].rect);
     let width = (1.5 * z).max(1.);
     for wire in &board.wires {
@@ -238,7 +303,7 @@ fn draw(cx: &mut PaintCx<'_>, board: &Board, f: &Frame<'_>, w: &Wiring, texts: &
 impl GraphView {
     pub fn new(document: Document) -> Self {
         let wiring = Shared::default();
-        let (shared, mut texts) = (Rc::clone(&wiring), vec![]);
+        let (shared, mut texts) = (Rc::clone(&wiring), Default::default());
         let canvas = Canvas::new(
             document.board,
             document.camera,
@@ -252,6 +317,15 @@ impl GraphView {
             canvas,
             wiring,
             tapping: false,
+            carried: None,
+            sized: None,
+        }
+    }
+    /// After a note was moved, only it stays selected, so that deleting it leaves the rest.
+    fn put_down(&mut self, event: &Event) {
+        let over = matches!(event, Event::PointerUp { .. } | Event::WindowFocusLost);
+        if over && let Some(note) = self.carried.take() {
+            self.document.select(Some(note));
         }
     }
     fn camera(&self, cx: &EventCx<'_>) -> Camera {
@@ -290,7 +364,7 @@ impl GraphView {
             if let Some(pin) = best.filter(|p| far(p) <= reach) {
                 return Some(pin);
             }
-            if c.rect.contains(world) {
+            if c.grip().contains(world) {
                 return None;
             }
         }
@@ -299,7 +373,7 @@ impl GraphView {
     fn wire_at(&self, cx: &EventCx<'_>, p: Point) -> Option<Link> {
         let (camera, board) = (self.camera(cx), self.document.board.get_untracked());
         let (world, z) = (camera.world(cx.rect(), p), camera.zoom());
-        if board.cards.iter().any(|c| c.rect.contains(world)) {
+        if board.cards.iter().any(|c| c.grip().contains(world)) {
             return None;
         }
         let far = board.wires.iter().map(|w| {
@@ -326,7 +400,31 @@ impl GraphView {
     fn card_at(&self, cx: &EventCx<'_>, p: Point) -> Option<usize> {
         let world = self.camera(cx).world(cx.rect(), p);
         let board = self.document.board.get_untracked();
-        board.cards.iter().rposition(|c| c.rect.contains(world))
+        board.cards.iter().rposition(|c| c.grip().contains(world))
+    }
+    /// The note whose corner is under the pointer.
+    fn corner_at(&self, cx: &EventCx<'_>, p: Point) -> Option<NodeId> {
+        let camera = self.camera(cx);
+        let (world, near) = (camera.world(cx.rect(), p), 14. / camera.zoom().max(0.5));
+        let board = self.document.board.get_untracked();
+        let mut notes = board.cards.iter().rev().filter(|c| c.kind == Kind::Note);
+        let v = |c: &&Card| c.rect.max - world;
+        let found = notes.find(|c| (0. ..near).contains(&v(c).x) && (0. ..near).contains(&v(c).y));
+        found.map(|c| c.id)
+    }
+    /// The menu of the selected nodes, after a right-click on one of them.
+    fn menu(&self, cx: &mut EventCx<'_>, at: usize, p: Point) {
+        let document = self.document;
+        let card = &document.board.get_untracked().cards[at];
+        if !document.selection.with(|s| s.contains(&card.key())) {
+            document.select(Some(card.id));
+        }
+        let (id, name) = (card.id, card.name.clone());
+        let mut entries = vec![MenuEntry::item("Rename…", None, move |cx| {
+            rename(cx, document, id, &name);
+        })];
+        entries.extend(crate::bars::nodes(document, false));
+        Dropdown::new(entries).open_at(cx, Rect::from_xywh(p.x, p.y, 0., 0.));
     }
     fn switch_at(&self, cx: &EventCx<'_>, p: Point) -> Option<usize> {
         let at = self.card_at(cx, p)?;
@@ -412,6 +510,31 @@ impl GraphView {
             }
             return true;
         }
+        if primary && let Some(note) = self.corner_at(cx, p) {
+            document.select(Some(note));
+            document.settle();
+            self.sized = Some(note);
+            return true;
+        }
+        if let Some(at) = self.card_at(cx, p) {
+            let (id, name) = (board.cards[at].id, board.cards[at].name.clone());
+            if !primary {
+                self.menu(cx, at, p);
+                return true;
+            }
+            if clicks == 2 {
+                rename(cx, document, id, &name);
+                return true;
+            }
+            let held = cx.modifiers();
+            if board.cards[at].kind == Kind::Note && !held.shift && !held.command() {
+                document.selection.set(document.with_contents(id));
+                self.carried = Some(id);
+            }
+            if document.layout.tab.get_untracked() == LIBRARY {
+                document.layout.tab.set(DETAILS);
+            }
+        }
         let free = self.card_at(cx, p).is_none();
         if free && (!primary || clicks == 2) {
             let at = self.camera(cx).world(cx.rect(), p);
@@ -422,6 +545,12 @@ impl GraphView {
     }
 }
 
+fn rename(cx: &mut EventCx<'_>, document: Document, id: NodeId, name: &str) {
+    Dialog::prompt(cx, "Name", name.to_owned(), move |name| {
+        document.rename(id, &name);
+        document.settle();
+    });
+}
 /// Lets people choose a new node. With a wire, only kinds that it fits are offered.
 pub fn add(cx: &mut EventCx<'_>, document: Document, at: Point, wire: Option<(&Board, PinAt)>) {
     let mut kinds = vec![];
@@ -493,8 +622,30 @@ impl Widget for GraphView {
             Event::PointerDown { .. } | Event::Key(_) | Event::FocusOut => self.tapping = false,
             _ => {}
         }
+        if let Some(note) = self.sized {
+            match event {
+                Event::PointerMove { position } => {
+                    let world = self.camera(cx).world(cx.rect(), *position);
+                    let board = self.document.board.get_untracked();
+                    if let Some(c) = board.cards.iter().find(|c| c.id == note) {
+                        let size = world - c.rect.min;
+                        let size = [("width", size.x.round()), ("height", size.y.round())];
+                        self.document.put(note, &size);
+                    }
+                    cx.set_cursor(CursorIcon::Grabbing);
+                }
+                Event::PointerUp { .. } | Event::WindowFocusLost | Event::FocusOut => {
+                    self.sized = None;
+                    self.document.settle();
+                }
+                _ => {}
+            }
+            return Propagation::Stop;
+        }
         if self.canvas.dragging() {
-            return self.canvas.event(cx, event);
+            let result = self.canvas.event(cx, event);
+            self.put_down(event);
+            return result;
         }
         let wiring = *self.wiring.borrow();
         if let Some((start, _)) = wiring.drawn {
@@ -527,6 +678,8 @@ impl Widget for GraphView {
                 let result = self.canvas.event(cx, event);
                 if pin.is_some() {
                     cx.set_cursor(CursorIcon::Crosshair);
+                } else if self.corner_at(cx, *position).is_some() {
+                    cx.set_cursor(CursorIcon::Grab);
                 } else if over.is_some() || self.switch_at(cx, *position).is_some() {
                     cx.set_cursor(CursorIcon::Pointer);
                 }
@@ -553,16 +706,35 @@ impl Widget for GraphView {
                     self.document.apply(Edit::Delete(ids));
                     return Propagation::Stop;
                 }
+                let at = self.camera(cx).center;
+                if k.key.is(NamedKey::F2) {
+                    let node = self
+                        .document
+                        .selected()
+                        .and_then(|id| self.document.node(id));
+                    if let Some(node) = node {
+                        rename(cx, self.document, node.id(), &node.name);
+                    }
+                    return Propagation::Stop;
+                }
+                if matches!(&k.key, Key::Character(c) if c.eq_ignore_ascii_case("c"))
+                    && !k.modifiers.command()
+                {
+                    let ids = self.document.selection.get_untracked();
+                    self.document.apply(Edit::Note(ids, at));
+                    return Propagation::Stop;
+                }
                 let plus = matches!(&k.key, Key::Named(NamedKey::Insert | NamedKey::Tab));
                 if plus && !k.modifiers.shift {
-                    let at = self.camera(cx).center;
                     add(cx, self.document, at, None);
                     return Propagation::Stop;
                 }
             }
             _ => {}
         }
-        self.canvas.event(cx, event)
+        let result = self.canvas.event(cx, event);
+        self.put_down(event);
+        result
     }
     fn accepts_focus(&self) -> bool {
         self.canvas.accepts_focus()
@@ -588,7 +760,7 @@ mod tests {
     use astra::Size;
     use astra::ui::{Element, InputEvent, Ui};
     use std::time::Duration;
-    use vfx_model::{Effect, NodeId};
+    use vfx_model::Effect;
 
     /// A window with a graph, and a hand on the mouse.
     struct Desk {
@@ -675,6 +847,39 @@ mod tests {
         });
         desk.drag(PointerButton::Secondary, middle, middle);
         assert_eq!(desk.links(), 0);
+    }
+
+    #[test]
+    fn a_note_takes_its_nodes_along_and_can_be_sized() {
+        let (mut desk, [push, drag, gas]) = three();
+        let d = desk.document;
+        d.selection.set([1, 2].into());
+        d.apply(Edit::Note(d.selection.get(), Point::ZERO));
+        desk.ui.frame(Duration::ZERO);
+        let note = d.selected().unwrap();
+        let at = |id: NodeId| d.node(id).unwrap().at;
+        let before = [push, drag, gas, note].map(at);
+        let title = desk.screen(|b| b.cards[0].rect.min + Vec2::new(60., 17.));
+        desk.drag(PointerButton::Primary, title, title + Vec2::new(40., 30.));
+        let after = [push, drag, gas, note].map(at);
+        for i in [0, 1, 3] {
+            assert!(after[i][0] > before[i][0] + 10., "{i}");
+        }
+        assert_eq!(after[2], before[2]);
+        assert_eq!(
+            d.selected(),
+            Some(note),
+            "only the note is selected afterwards"
+        );
+        let corner = desk.screen(|b| b.cards[0].rect.max - Vec2::new(5., 5.));
+        let width = || d.node(note).unwrap().number("width").unwrap();
+        let old = width();
+        desk.drag(PointerButton::Primary, corner, corner + Vec2::new(50., 40.));
+        assert!(width() > old + 10., "{old} {}", width());
+        // Inside it, free space is free.
+        let free = desk.screen(|b| b.cards[0].rect.max - Vec2::new(40., 10.));
+        desk.drag(PointerButton::Primary, free, free);
+        assert!(d.selection.with(|s| s.is_empty()));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The table of every kind of node, with its pins and settings.
 
-use crate::{Blend, Gradient};
+use crate::{Blend, Curve, Gradient, Preset};
 use serde::{Deserialize, Serialize};
 
 /// What a link carries. Only pins that carry the same can be connected.
@@ -88,6 +88,8 @@ pub enum Holds {
     Choice(&'static [&'static str]),
     /// Colours from 0 to 1. The default runs from the first to the second.
     Gradient(&'static str, &'static str),
+    /// A curve from 0 to 1, with the one of a new node.
+    Curve(Preset),
 }
 
 /// Something that can be set on a node.
@@ -103,6 +105,13 @@ pub struct Property {
     pub holds: Holds,
 }
 impl Property {
+    /// The curve of a new node, if this holds one.
+    pub fn default_curve(&self) -> Option<Curve> {
+        match self.holds {
+            Holds::Curve(preset) => Some(preset.curve()),
+            _ => None,
+        }
+    }
     /// The gradient of a new node, if this holds one.
     pub fn default_gradient(&self) -> Option<Gradient> {
         let Holds::Gradient(from, to) = self.holds else {
@@ -202,6 +211,19 @@ const fn choice(
         label,
         about,
         holds: Holds::Choice(names),
+    }
+}
+
+const fn curve(
+    (key, label): (&'static str, &'static str),
+    preset: Preset,
+    about: &'static str,
+) -> Property {
+    Property {
+        key,
+        label,
+        about,
+        holds: Holds::Curve(preset),
     }
 }
 
@@ -421,6 +443,8 @@ kinds! {
             number(("size", "Size", "m"), 0.02, (0.0001, 100.), "How large one is."),
             number(("trail", "Trail", "s"), 0., (0., 60.), "How long its trail stays."),
             number(("bounce", "Bounce", ""), 0.3, (0., 1.), "How much speed is left after it hits something."),
+            curve(("size_over_life", "Size over life"), Preset::High, "How large it is from its start to its end, as a share of its size."),
+            curve(("light_over_life", "Light over life"), Preset::High, "How bright it is from its start to its end."),
         ],
     };
     /// Thunderbolts and arcs.
@@ -436,6 +460,20 @@ kinds! {
             number(("jagged", "Jagged", ""), 0.5, (0., 1.), "How far it leaves the straight line."),
             number(("branches", "Branches", ""), 0.4, (0., 1.), "How often it divides."),
             number(("width", "Width", "m"), 0.02, (0.0001, 100.), "How thick the main bolt is."),
+            curve(("width_over_life", "Width over life"), Preset::High, "How thick it is from its start to its end, as a share of its width."),
+            curve(("light_over_life", "Light over life"), Preset::High, "How bright it is from its start to its end, besides its flicker."),
+        ],
+    };
+    /// A frame with a title around other nodes.
+    Note => Row {
+        name: "Note",
+        group: "Notes",
+        about: "A frame with a title that keeps nodes together. It changes nothing.",
+        inputs: &[],
+        outputs: &[],
+        properties: &[
+            number(("width", "Width", ""), 320., (80., 1e5), "How wide the frame is."),
+            number(("height", "Height", ""), 220., (60., 1e5), "How high the frame is."),
         ],
     };
     /// Colours from 0 to 1.
@@ -481,6 +519,22 @@ kinds! {
             number(("rise", "Rise", "s"), 0.1, (0., 1e4), "How long it rises."),
             number(("hold", "Hold", "s"), 0.5, (0., 1e4), "How long it stays at the top."),
             number(("fall", "Fall", "s"), 0.5, (0., 1e4), "How long it falls."),
+        ],
+    };
+    /// Follows a curve that somebody draws.
+    Curve => Row {
+        name: "Curve",
+        group: "Values",
+        about: "A number that follows a curve you draw: any way of changing over time.",
+        inputs: &[],
+        outputs: &[out("number", "Number", Carries::Number)],
+        properties: &[
+            curve(("curve", "Curve"), Preset::Rise, "The way from low to high, from its start to its end."),
+            number(("low", "Low", ""), 0., (-1e6, 1e6), "The value at the bottom of the curve."),
+            number(("high", "High", ""), 1., (-1e6, 1e6), "The value at the top of the curve."),
+            number(("start", "Start", "s"), 0., (0., 1e4), "When it begins."),
+            number(("duration", "Duration", "s"), 1., (0.001, 1e4), "How long it takes from start to end."),
+            choice(("repeat", "Repeat"), &["Once", "Again", "Back and forth"], "What happens at its end."),
         ],
     };
     /// Something that shines.
@@ -564,7 +618,7 @@ impl Kind {
         if let Some(input) = self.inputs().iter().find(|i| i.key == key) {
             return Some(Target::Input(*input));
         }
-        let property = self.property(key)?;
+        let property = self.property(key).filter(|_| self != Self::Note)?;
         matches!(property.holds, Holds::Number { .. }).then_some(Target::Driven(*property))
     }
 }

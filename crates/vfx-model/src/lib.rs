@@ -6,7 +6,7 @@
 //!   that differ from their defaults.
 //! - The table of all [`Kind`]s of nodes with their pins and settings. The editor, the file
 //!   format and the solvers all read this one table.
-//! - [`Gradient`]s, and [`Numbers`]: what every number is at a moment.
+//! - [`Gradient`]s, [`Curve`]s, and [`Numbers`]: what every number is at a moment.
 //! - The file format, which is checked when it is read.
 //!
 //! # Does not own
@@ -24,12 +24,14 @@
 //! assert_eq!(read, effect);
 //! ```
 
+mod curve;
 mod effect;
 pub mod examples;
 mod gradient;
 mod kind;
 mod numbers;
 
+pub use curve::{Curve, Knot, MAX_KNOTS, Preset};
 pub use effect::{Effect, EffectError, Link, MAX_LINKS, MAX_NODES, Node, NodeId, Value};
 pub use gradient::{Blend, Gradient, MAX_STOPS, Stop};
 pub use kind::{Carries, Holds, Input, Kind, Output, Property, Target};

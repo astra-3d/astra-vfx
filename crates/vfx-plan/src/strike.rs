@@ -11,8 +11,9 @@ const BACK: u32 = 3600;
 pub struct Bolt {
     /// The node.
     pub id: NodeId,
-    /// Its colours as linear light, from the end of a strike to its beginning.
-    pub colors: Vec<[f32; 3]>,
+    /// Its colours as linear light and the share of its width, from the end of a strike to
+    /// its beginning.
+    pub colors: Vec<[f32; 4]>,
     /// No strike glows for more steps than this.
     pub longest: u32,
 }
@@ -25,7 +26,7 @@ impl Bolt {
             let steps = libm::ceilf(life / STEP) as u32 + 1;
             Self {
                 id: node.id(),
-                colors: colors(effect, node),
+                colors: colors(effect, node, "width_over_life"),
                 longest: if driven { BACK } else { steps.min(BACK) },
             }
         });

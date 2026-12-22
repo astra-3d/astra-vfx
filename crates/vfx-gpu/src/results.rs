@@ -17,8 +17,8 @@ pub struct Points {
     pub size: f32,
     /// How long a trail is, in seconds.
     pub trail: f32,
-    /// Linear light, from death to birth. At most 64.
-    pub colors: Vec<[f32; 3]>,
+    /// Linear light and the share of the size, from death to birth. At most 64.
+    pub colors: Vec<[f32; 4]>,
 }
 
 /// Lines on the graphics card, as solvers give them to drawing and exports.
@@ -32,6 +32,7 @@ pub struct Lines {
     pub data: wgpu::Buffer,
     /// How many there are.
     pub count: u32,
-    /// Linear light, from the end of a line's life to its beginning. At most 64.
-    pub colors: Vec<[f32; 3]>,
+    /// Linear light and the share of the width, from the end of a line's life to its
+    /// beginning. At most 64.
+    pub colors: Vec<[f32; 4]>,
 }

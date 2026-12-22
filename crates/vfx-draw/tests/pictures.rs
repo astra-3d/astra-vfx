@@ -47,7 +47,7 @@ fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -
             count: sparks.len() as u32,
             size: 0.1,
             trail: 0.5,
-            colors: vec![[1.; 3]; 64],
+            colors: vec![[1.; 4]; 64],
         };
         let mut glow = Glow::new(&gpu.device, format);
         glow.draw(&gpu.queue, &mut encoder, &target, eye, &[points], &[]);
@@ -57,7 +57,7 @@ fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -
         let lines = Lines {
             data: gpu.upload("lines", &words, wgpu::BufferUsages::empty()),
             count: pieces.len() as u32,
-            colors: vec![[1.; 3]; 64],
+            colors: vec![[1.; 4]; 64],
         };
         let mut glow = Glow::new(&gpu.device, format);
         glow.draw(&gpu.queue, &mut encoder, &target, eye, &[], &[lines]);

@@ -149,13 +149,20 @@ Built with Astra GUI, whose device is also the one that computes, so results are
 
 ```
  main.rs       command line, starting the window, pictures of it
- window.rs     the window: panels with their bars, status, shortcuts
- view.rs       the 3D view and its mouse; vfx-draw draws it
+ window.rs     the four panels, how they share the window, shortcuts
+ bars.rs       the menus, and the line at the bottom
+ files.rs      opening, saving, the question before, the copy of what is not saved
+ view.rs       the 3D view; vfx-draw draws it
+ hands.rs      what lies over it: turning the eye, selecting, handles, axes
+ timeline.rs   the ruler, the buttons to play, numbers over time
  player.rs     which moment is shown, and the solvers that bring it there
- graph.rs      cards, pins and wires on the canvas of Astra, and the mouse
+ graph.rs      cards, pins, wires and notes on the canvas of Astra, and the mouse
  board.rs      where cards and wires are, made anew from the effect after an edit
- document.rs   the open effect with undo and its file; every edit goes through it
- settings.rs   the panel for the selected node, made from the table of kinds
+ library.rs    all kinds of nodes, to add them
+ document.rs   the open effect with undo; every edit goes through it
+ settings.rs   settings and favorites, made from the table of kinds
+ curves.rs     the graph on which curves are drawn
+ parts.rs      buttons and lines that several of them use
  look.rs       colours, sizes, texts and icons
 ```
 

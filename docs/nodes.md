@@ -159,6 +159,8 @@ Sparks, embers, snow and magic dust, with trails.
 | Size | 0.02 m | 0.0001 to 100 | How large one is. |
 | Trail | 0 s | 0 to 60 | How long its trail stays. |
 | Bounce | 0.3 | 0 to 1 | How much speed is left after it hits something. |
+| Size over life | Always high | a curve | How large it is from its start to its end, as a share of its size. |
+| Light over life | Always high | a curve | How bright it is from its start to its end. |
 
 ### Lightning
 
@@ -174,6 +176,20 @@ Thunderbolts, arcs and beams that branch from one shape to another.
 | Jagged | 0.5 | 0 to 1 | How far it leaves the straight line. |
 | Branches | 0.4 | 0 to 1 | How often it divides. |
 | Width | 0.02 m | 0.0001 to 100 | How thick the main bolt is. |
+| Width over life | Always high | a curve | How thick it is from its start to its end, as a share of its width. |
+| Light over life | Always high | a curve | How bright it is from its start to its end, besides its flicker. |
+
+## Notes
+
+### Note
+
+A frame with a title that keeps nodes together. It changes nothing.
+
+
+| Setting | Default | Values | |
+|---|---|---|---|
+| Width | 320 | 80 to 100000 | How wide the frame is. |
+| Height | 220 | 60 to 100000 | How high the frame is. |
 
 ## Values
 
@@ -215,6 +231,21 @@ A number that rises, stays and falls once: the burst of a spell.
 | Rise | 0.1 s | 0 to 10000 | How long it rises. |
 | Hold | 0.5 s | 0 to 10000 | How long it stays at the top. |
 | Fall | 0.5 s | 0 to 10000 | How long it falls. |
+
+### Curve
+
+A number that follows a curve you draw: any way of changing over time.
+
+- Gives: Number (Number)
+
+| Setting | Default | Values | |
+|---|---|---|---|
+| Curve | Softly up | a curve | The way from low to high, from its start to its end. |
+| Low | 0 | -1000000 to 1000000 | The value at the bottom of the curve. |
+| High | 1 | -1000000 to 1000000 | The value at the top of the curve. |
+| Start | 0 s | 0 to 10000 | When it begins. |
+| Duration | 1 s | 0.001 to 10000 | How long it takes from start to end. |
+| Repeat | Once | Once, Again, Back and forth | What happens at its end. |
 
 ## Look
 

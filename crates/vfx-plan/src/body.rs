@@ -59,6 +59,12 @@ impl Body {
 pub fn three(numbers: &Numbers, id: NodeId, keys: [&str; 3]) -> Vec3 {
     Vec3::from(keys.map(|key| numbers.get(id, key).unwrap_or_default()))
 }
+/// Where a node stands and how it is turned, if it has settings for that.
+#[must_use]
+pub fn standing(node: &Node, numbers: &Numbers) -> (Vec3, Quat) {
+    let place = three(numbers, node.id(), ["x", "y", "z"]);
+    (place, turn(numbers, node.id()))
+}
 /// Around X first, then Y, then Z.
 pub fn turn(numbers: &Numbers, id: NodeId) -> Quat {
     let turn = three(numbers, id, ["turn_x", "turn_y", "turn_z"]) * (PI / 180.);

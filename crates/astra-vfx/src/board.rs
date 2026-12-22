@@ -1,9 +1,9 @@
 //! An effect as cards and wires: where they are, not how they look.
 
 use crate::look::{card, measure};
-use astra::canvas::{Scene, SpatialIndex};
+use astra::canvas::{Scene, Selection, SpatialIndex};
 use astra::{Point, Rect, Size};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use vfx_model::{Carries, Effect, Kind, Link, Node, NodeId, Target};
 
 /// A pin on a card.
@@ -45,7 +45,12 @@ impl Card {
             carries: Carries::Number,
         }));
         let outputs = outputs(kind);
-        let size = size(&node.name, &inputs, &outputs);
+        let size = if kind == Kind::Note {
+            let number = |key| node.number(key).unwrap_or_default();
+            Size::new(number("width"), number("height"))
+        } else {
+            size(&node.name, &inputs, &outputs)
+        };
         Self {
             id: node.id(),
             kind,
@@ -54,6 +59,15 @@ impl Card {
             rect: Rect::from_xywh(node.at[0], node.at[1], size.width, size.height),
             inputs,
             outputs,
+        }
+    }
+    /// Where it can be taken hold of. What lies in a note has to stay in reach.
+    pub fn grip(&self) -> Rect {
+        let r = self.rect;
+        if self.kind == Kind::Note {
+            Rect::from_xywh(r.x(), r.y(), r.width(), card::BAR)
+        } else {
+            r
         }
     }
     pub fn key(&self) -> u64 {
@@ -71,7 +85,7 @@ impl Card {
     /// The middle of the switch, for kinds that have one. A scene is always there, and
     /// colours do nothing on their own.
     pub fn switch(&self, r: Rect, z: f32) -> Option<Point> {
-        let has = !matches!(self.kind, Kind::Scene | Kind::Gradient);
+        let has = !matches!(self.kind, Kind::Scene | Kind::Gradient | Kind::Note);
         has.then(|| Point::new(r.max.x - card::SIDE * z, r.y() + card::TITLE * z))
     }
 }
@@ -130,13 +144,18 @@ fn size(name: &str, inputs: &[Pin], outputs: &[Pin]) -> Size {
 }
 /// The size of the card of a new node.
 pub fn new_size(kind: Kind) -> Size {
+    if kind == Kind::Note {
+        return Size::new(320., 220.);
+    }
     size(kind.name(), &inputs(kind), &outputs(kind))
 }
 
 impl Board {
     pub fn new(effect: &Effect) -> Self {
         let cards = effect.nodes().iter().map(|n| Card::new(n, effect));
-        let cards: Vec<_> = cards.collect();
+        let mut cards: Vec<_> = cards.collect();
+        // Notes lie below everything, so that they are hit last.
+        cards.sort_by_key(|c| c.kind != Kind::Note);
         let place: HashMap<_, _> = cards.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
         let at = |(id, key): (NodeId, &str), input: bool| {
             let card = place[&id];
@@ -161,7 +180,7 @@ impl Board {
         });
         Self {
             wires: wires.collect(),
-            index: SpatialIndex::new(cards.iter().map(|c| (c.key(), c.rect))),
+            index: SpatialIndex::new(cards.iter().map(|c| (c.key(), c.grip()))),
             cards,
         }
     }
@@ -183,9 +202,103 @@ impl Board {
         let (from, to) = if a.input { (b, a) } else { (a, b) };
         fit.then(|| (self.end(from), self.end(to)))
     }
+    /// Places for these cards, or for all without any: everything at the right of what leads
+    /// to it, and near it in height. Notes stay.
+    pub fn tidy(&self, only: &Selection) -> Vec<(NodeId, [f32; 2])> {
+        let cards = self.cards.iter().enumerate();
+        let cards = cards
+            .filter(|(_, c)| c.kind != Kind::Note && (only.len() < 2 || only.contains(&c.key())));
+        let cards: Vec<_> = cards.map(|(i, _)| i).collect();
+        let Some(area) = cards
+            .iter()
+            .map(|i| self.cards[*i].rect)
+            .reduce(Rect::union)
+        else {
+            return vec![];
+        };
+        let inside: HashSet<_> = cards.iter().copied().collect();
+        let mut wires: Vec<_> = self
+            .wires
+            .iter()
+            .map(|w| (w.from.card, w.to.card))
+            .collect();
+        wires.retain(|(a, b)| inside.contains(a) && inside.contains(b));
+        // How many wires are between a card and the last one, counted from the right.
+        let mut far: HashMap<usize, usize> = cards.iter().map(|i| (*i, 0)).collect();
+        for _ in 0..cards.len() {
+            let mut moved = false;
+            for (from, to) in &wires {
+                let least = far[to] + 1;
+                if far[from] < least {
+                    far.insert(*from, least);
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        let count = far.values().max().map_or(0, |m| m + 1);
+        let mut columns = vec![vec![]; count];
+        for i in &cards {
+            columns[count - 1 - far[i]].push(*i);
+        }
+        // The columns at the right decide the order of those at the left.
+        let mut middle: HashMap<usize, f32> = HashMap::new();
+        for column in columns.iter_mut().rev() {
+            let place = |i: usize| {
+                let next = wires
+                    .iter()
+                    .filter(|w| w.0 == i)
+                    .filter_map(|w| middle.get(&w.1));
+                let (sum, count) = next.fold((0., 0_u8), |(s, n), y| (s + y, n.saturating_add(1)));
+                if count == 0 {
+                    self.cards[i].rect.center().y - area.center().y
+                } else {
+                    sum / f32::from(count)
+                }
+            };
+            let mut order: Vec<_> = column.iter().map(|i| (place(*i), *i)).collect();
+            order.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let height = |i: usize| self.cards[i].rect.height();
+            let whole = order
+                .iter()
+                .map(|(_, i)| height(*i) + GAP.height)
+                .sum::<f32>();
+            let wanted = order.iter().map(|(y, _)| y).sum::<f32>() / order.len().max(1) as f32;
+            let mut y = wanted - whole / 2.;
+            *column = order.iter().map(|(_, i)| *i).collect();
+            for i in column.iter() {
+                middle.insert(*i, y + height(*i) / 2.);
+                y += height(*i) + GAP.height;
+            }
+        }
+        let mut places = vec![];
+        let mut x = area.x();
+        for column in &columns {
+            let wide = column.iter().map(|i| self.cards[*i].rect.width());
+            for i in column {
+                let c = &self.cards[*i];
+                let y = area.center().y + middle[i] - c.rect.height() / 2.;
+                places.push((c.id, [x.round(), y.round()]));
+            }
+            x += wide.fold(0., f32::max) + GAP.width;
+        }
+        places
+    }
     pub fn end(&self, at: PinAt) -> End {
         (self.cards[at.card].id, self.info(at).key)
     }
+}
+/// Between two cards that are laid out.
+const GAP: Size = Size::new(70., 26.);
+/// A note and the cards that lie in it.
+pub fn holds(board: &Board, note: NodeId) -> Selection {
+    let Some(frame) = board.cards.iter().find(|c| c.id == note) else {
+        return Selection::new();
+    };
+    let inside = |c: &&Card| c.id == note || frame.rect.contains(c.rect.center());
+    board.cards.iter().filter(inside).map(Card::key).collect()
 }
 /// A node and the key of a pin.
 pub type End = (NodeId, &'static str);

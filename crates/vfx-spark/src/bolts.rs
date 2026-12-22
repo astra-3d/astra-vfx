@@ -38,7 +38,7 @@ struct Storm {
     data: wgpu::Buffer,
     lists: [wgpu::Buffer; 3],
     count: u32,
-    colors: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

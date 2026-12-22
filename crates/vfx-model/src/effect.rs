@@ -1,6 +1,6 @@
 //! The document: nodes and the links between them.
 
-use crate::{Carries, Gradient, Holds, Kind, Property};
+use crate::{Carries, Curve, Gradient, Holds, Kind, Property};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -31,6 +31,8 @@ pub enum Value {
     Choice(String),
     /// For gradients.
     Gradient(Gradient),
+    /// For curves.
+    Curve(Curve),
 }
 
 /// A node.
@@ -45,8 +47,20 @@ pub struct Node {
     /// Whether the effect does without it for now.
     pub off: bool,
     settings: BTreeMap<&'static str, Value>,
+    favorites: BTreeSet<&'static str>,
 }
 impl Node {
+    /// The settings that somebody wants at hand.
+    pub fn favorites(&self) -> &BTreeSet<&'static str> {
+        &self.favorites
+    }
+    /// A curve. None if there is no such curve.
+    pub fn curve(&self, key: &str) -> Option<Curve> {
+        match self.settings.get(key) {
+            Some(Value::Curve(c)) => Some(c.clone()),
+            _ => self.kind.property(key)?.default_curve(),
+        }
+    }
     /// Its number in the effect.
     pub fn id(&self) -> NodeId {
         self.id
@@ -162,6 +176,10 @@ impl Effect {
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Gives it another name, or as much of it as a file can hold.
+    pub fn set_name(&mut self, name: &str) {
+        self.name = shortened(name);
+    }
     /// Its nodes. Later ones lie on top in the editor.
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
@@ -203,6 +221,7 @@ impl Effect {
             at: [0.; 2],
             off: false,
             settings: BTreeMap::new(),
+            favorites: BTreeSet::new(),
         });
         Ok(id)
     }
@@ -215,6 +234,55 @@ impl Effect {
         let node = self.node_mut(id).ok_or(EffectError::NoNode(id))?;
         node.name = shortened(name);
         Ok(())
+    }
+    /// Keeps a setting at hand, or not any more.
+    ///
+    /// # Errors
+    ///
+    /// If there is no such setting.
+    pub fn favor(&mut self, id: NodeId, key: &str, on: bool) -> Result<(), EffectError> {
+        let node = self.node_mut(id).ok_or(EffectError::NoNode(id))?;
+        let property = node.kind.property(key);
+        let property = property.ok_or_else(|| EffectError::NoKey(node.kind, key.into()))?;
+        if on {
+            node.favorites.insert(property.key);
+        } else {
+            node.favorites.remove(property.key);
+        }
+        Ok(())
+    }
+    /// Some of its nodes as an effect of their own, with the links between them.
+    #[must_use]
+    pub fn part(&self, ids: &BTreeSet<NodeId>) -> Self {
+        let nodes = self.nodes.iter().filter(|n| ids.contains(&n.id));
+        let links = self.links.iter();
+        let links = links.filter(|l| ids.contains(&l.from.0) && ids.contains(&l.to.0));
+        Self {
+            name: self.name.clone(),
+            seed: self.seed,
+            nodes: nodes.cloned().collect(),
+            links: links.copied().collect(),
+        }
+    }
+    /// Adds copies of all nodes of another effect with their links, and gives their numbers.
+    ///
+    /// # Errors
+    ///
+    /// If there is no room for them. Then some of them may be there already.
+    pub fn paste(&mut self, other: &Self) -> Result<Vec<NodeId>, EffectError> {
+        let mut ids = BTreeMap::new();
+        for node in &other.nodes {
+            let id = self.add(node.kind, &node.name)?;
+            ids.insert(node.id, id);
+            if let Some(new) = self.nodes.last_mut() {
+                *new = Node { id, ..node.clone() };
+            }
+        }
+        for link in &other.links {
+            let end = |(id, key): (NodeId, &'static str)| (ids[&id], key);
+            self.connect(end(link.from), end(link.to))?;
+        }
+        Ok(ids.into_values().collect())
     }
     /// Removes a node with its links. Nothing happens if it is not there.
     pub fn remove(&mut self, id: NodeId) {
@@ -362,6 +430,7 @@ impl Effect {
                 .iter()
                 .map(|(k, v)| ((*k).into(), v.clone()))
                 .collect(),
+            favorites: n.favorites.iter().map(|k| (*k).into()).collect(),
         });
         let end = |(id, key): (NodeId, &str)| (id, key.to_owned());
         let raw = RawEffect {
@@ -427,9 +496,13 @@ impl Effect {
                 at: n.at,
                 off: n.off,
                 settings: BTreeMap::new(),
+                favorites: BTreeSet::new(),
             });
             for (key, value) in n.settings {
                 effect.set(n.id, &key, value)?;
+            }
+            for key in n.favorites {
+                effect.favor(n.id, &key, true)?;
             }
         }
         let (mut there, mut taken) = (BTreeSet::new(), BTreeSet::new());
@@ -453,7 +526,7 @@ fn fits(property: &Property, value: &Value) -> bool {
         // Not a number is in no range.
         (Holds::Number { range, .. }, Value::Number(n)) => (range.0..=range.1).contains(n),
         (Holds::Choice(names), Value::Choice(name)) => names.contains(&name.as_str()),
-        (Holds::Gradient(..), Value::Gradient(_)) => true,
+        (Holds::Gradient(..), Value::Gradient(_)) | (Holds::Curve(_), Value::Curve(_)) => true,
         _ => false,
     }
 }
@@ -490,6 +563,8 @@ struct RawNode {
     off: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     settings: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    favorites: Vec<String>,
 }
 
 #[cfg(test)]
@@ -500,6 +575,30 @@ mod tests {
         let mut e = Effect::new("Test");
         let (a, b) = (e.add(a, "A").unwrap(), e.add(b, "B").unwrap());
         (e, a, b)
+    }
+
+    #[test]
+    fn copies_bring_everything_but_links_to_others() {
+        let (mut e, shape, source) = two(Kind::Shape, Kind::Source);
+        let sparks = e.add(Kind::Particles, "Sparks").unwrap();
+        e.connect((shape, "shape"), (source, "shapes")).unwrap();
+        e.connect((source, "source"), (sparks, "sources")).unwrap();
+        e.set(source, "speed", Value::Number(3.)).unwrap();
+        e.favor(source, "speed", true).unwrap();
+        let bell = Value::Curve(crate::Preset::Bell.curve());
+        e.set(sparks, "size_over_life", bell).unwrap();
+        assert!(e.favor(source, "nothing", true).is_err());
+        let part = e.part(&BTreeSet::from([source, sparks]));
+        // On its way it is a text, which anybody can have changed.
+        let part = Effect::from_json(&part.to_json()).unwrap();
+        assert_eq!((part.nodes().len(), part.links().len()), (2, 1));
+        let new = e.paste(&part).unwrap();
+        assert_eq!((e.nodes().len(), e.links().len()), (5, 3));
+        let copy = e.node(new[0]).unwrap();
+        assert_eq!(copy.number("speed"), Some(3.));
+        assert!(copy.favorites().contains("speed"));
+        assert!(e.links_to(new[0], "shapes").next().is_none());
+        assert_eq!(Effect::from_json(&e.to_json()).unwrap(), e);
     }
 
     #[test]

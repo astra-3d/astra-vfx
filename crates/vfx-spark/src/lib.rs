@@ -49,6 +49,30 @@ struct Pool {
     look: [f32; 2],
 }
 
+/// The step at which the oldest particle started that is alive at `step`, and how many of
+/// each node started before.
+fn oldest(plan: &Plan, step: u32) -> (u32, Vec<u32>) {
+    let mut born = vec![0; plan.particles.len()];
+    for s in step.saturating_sub(BACK)..step {
+        if plan.frame(s).particles.iter().any(|p| p.end(s) >= step) {
+            return (s, born);
+        }
+        count(plan, s, &mut born);
+    }
+    (step, born)
+}
+fn count(plan: &Plan, step: u32, born: &mut [u32]) {
+    let frame = plan.frame(step);
+    for ((born, room), p) in born.iter_mut().zip(&plan.particles).zip(&frame.particles) {
+        *born = born.wrapping_add(p.fresh(room.capacity));
+    }
+}
+/// How many steps can be done again by moving so many particles.
+fn affordable(plan: &Plan, moved: u64) -> u32 {
+    let room: u64 = (plan.particles.iter().map(|r| u64::from(r.capacity))).sum();
+    (moved / room.max(1)).min(u64::from(AGAIN)) as u32
+}
+
 impl Sparks {
     /// Without any yet.
     #[must_use]
@@ -94,24 +118,25 @@ impl Sparks {
     /// but the steps since the oldest one that is still alive did. If even that is too much
     /// for one frame, nothing happens and the answer is no.
     pub fn seek(&mut self, plan: &Plan, step: u32) -> bool {
-        let first = step.saturating_sub(BACK);
-        let mut born = vec![0_u32; plan.particles.len()];
-        let mut from = None;
-        for s in first..step {
-            let frame = plan.frame(s);
-            if frame.particles.iter().any(|p| p.end(s) >= step) {
-                from = Some(s);
-                break;
-            }
-            for ((born, room), p) in born.iter_mut().zip(&plan.particles).zip(&frame.particles) {
-                *born = born.wrapping_add(p.fresh(room.capacity));
-            }
-        }
-        let from = from.unwrap_or(step);
-        let room: u64 = (plan.particles.iter().map(|r| u64::from(r.capacity))).sum();
-        if step - from > AGAIN || u64::from(step - from) * room > MOVED {
+        let from = oldest(plan, step);
+        if step - from.0 > affordable(plan, MOVED) {
             return false;
         }
+        self.go(plan, from, step);
+        true
+    }
+    /// Goes straight to a step in any case. Where [`Self::seek`] would give up, more is done
+    /// at once, and if that is still too little, the oldest particles are missing at first.
+    pub fn jump(&mut self, plan: &Plan, step: u32) {
+        let (mut from, mut born) = oldest(plan, step);
+        let first = step.saturating_sub(affordable(plan, MOVED * 16));
+        while from < first {
+            count(plan, from, &mut born);
+            from += 1;
+        }
+        self.go(plan, (from, born), step);
+    }
+    fn go(&mut self, plan: &Plan, (from, born): (u32, Vec<u32>), step: u32) {
         self.prepare(plan);
         self.restart();
         self.next = from;
@@ -121,7 +146,6 @@ impl Sparks {
         while self.next < step {
             self.step(plan);
         }
-        true
     }
     /// Does the next step. [`Self::prepare`] has to have seen the plan.
     pub fn step(&mut self, plan: &Plan) {

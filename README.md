@@ -2,9 +2,9 @@
 
 An open-source tool for visual effects, for games and film: liquids, smoke, fire, lightning, particles and spells, in one graph.
 
-**It is at its beginning.** The architecture, the document, the node graph, the 3D view and particles stand; **liquid, smoke, fire and lightning are not simulated yet**. [docs/status.md](docs/status.md) says exactly what works.
+**It is at its beginning.** The window, the document, particles and lightning stand; **liquid, smoke and fire are not simulated yet**. [docs/status.md](docs/status.md) says exactly what works.
 
-![The 3D view and the node graph with a fireball: fire, sparks and a light from one burst](docs/images/node-graph.png)
+![The window with a fireball: the 3D view above the timeline, the node graph above the settings with a curve](docs/images/node-graph.png)
 
 ## The idea
 
@@ -29,7 +29,7 @@ cargo run --release -- my.avfx
 
 | In the window | Input |
 |---|---|
-| Add a node | Double-click free space, or Tab |
+| Add a node | Right-click free space, Tab, or drag one from the library |
 | Connect | Drag from a dot to another, or into free space for a new node |
 | Drive a number | Drag a *Number* onto a card |
 | Remove a wire | Right-click it |
@@ -38,6 +38,12 @@ cargo run --release -- my.avfx
 | Play, pause | Space |
 | Change a number | Drag its name (Shift: faster, Alt: finer), or click it and type |
 | Change a gradient | Click to add a colour, drag to move it, double-click to change it, right-click to remove it |
+| Draw a curve | Click to add a point, drag it or its handles, double-click to remove it |
+| Let a number change over time | Click the ring in front of it |
+| Move, turn, size a shape | Click it in the 3D view, then W, E or R and drag a handle |
+| Jump in time | Drag on the ruler of the timeline; comma and full stop go by single steps |
+| Note around nodes, tidy up | C in the graph, Ctrl or Cmd with L |
+| Cut, copy, paste, duplicate | Ctrl or Cmd with X, C, V, D |
 | Undo, redo, save | Ctrl or Cmd with Z, Shift+Z, S |
 
 ## Read on

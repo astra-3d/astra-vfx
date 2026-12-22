@@ -1,87 +1,223 @@
-//! The panel at the right: the name of the selected node and everything that can be set on it.
+//! The settings: of what is selected, of the whole effect, and those that are kept at hand.
 
+use crate::curves;
 use crate::document::Document;
 use crate::look::{self, IconText};
-use crate::window::button;
+use crate::parts::{button, changing, dashes, on_change};
 use astra::layout::{Align, Extent, SizeHint};
-use astra::reactive::{Signal, effect, signal, untrack};
+use astra::reactive::{Signal, signal, untrack};
 use astra::render::Border;
 use astra::ui::{
     ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget,
 };
 use astra::widgets::{
-    ComboBox, Dialog, Dynamic, Flex, Label, NumberField, ScrollArea, TextCache, TextField, Tooltip,
+    Button, ComboBox, Dialog, Dropdown, Dynamic, Flex, Label, MenuEntry, NumberField, ScrollArea,
+    TextCache, TextField, Tooltip,
 };
 use astra::{Color, CursorIcon, Insets, Key, NamedKey, Point, PointerButton, Rect};
 use vfx_model::{Blend, Gradient, Holds, Kind, Node, NodeId, Property, Value};
 
-/// Height of a row, and where its field begins and ends.
+/// Height of a row.
 const ROW: f32 = 32.;
-const FIELD: f32 = 96.;
-const RESET: f32 = 28.;
+/// Where names begin: after the ring that lets a link drive a number.
+const NAME: f32 = 32.;
+/// What is free at the right for the star and the way back.
+const RIGHT: f32 = 62.;
 const SIDE: f32 = 14.;
+/// Fields need not be wider than this to be read.
+const WIDEST: f32 = 420.;
+/// Where fields begin in a row of this width.
+pub fn field_at(width: f32) -> f32 {
+    (width * 0.32).clamp(132., 210.)
+}
+pub fn right_of_field(r: Rect) -> f32 {
+    let left = r.x() + field_at(r.width());
+    (r.max.x - RIGHT).clamp(left, left + WIDEST)
+}
 
+/// The settings of what is selected.
 pub fn settings(document: Document) -> Element {
+    let key = move || {
+        let many = document.selection.with(|s| s.len());
+        (document.shown(), many, document.round.get())
+    };
+    let sheet = Dynamic::new(key, move |(id, many, _)| {
+        let node = untrack(|| id.and_then(|id| document.node(id)));
+        match (node, *many) {
+            (Some(node), many) => sheet(document, &node, many),
+            (None, 0) => whole(document),
+            (None, many) => mixed(document, many),
+        }
+    });
+    ScrollArea::new().auto_hide().with(sheet)
+}
+/// The settings with a star, of all nodes.
+pub fn favorites(document: Document) -> Element {
     let sheet = Dynamic::new(
-        move || (document.selected(), document.round.get()),
-        move |(id, _)| {
-            let node = untrack(|| id.and_then(|id| document.node(id)));
-            node.map_or_else(hint, |node| sheet(document, &node))
+        move || document.round.get(),
+        move |_| {
+            let effect = untrack(|| document.effect());
+            let mut rows = vec![];
+            for node in effect.nodes().iter().filter(|n| !n.favorites().is_empty()) {
+                rows.push(head(document, node, 1));
+                let all = node.kind().properties().iter();
+                for property in all.filter(|p| node.favorites().contains(p.key)) {
+                    add(&mut rows, document, node, property);
+                }
+            }
+            if rows.is_empty() {
+                rows.push(text(
+                    "Click the star beside a setting to keep it here, whatever is selected.",
+                ));
+            }
+            column(rows)
         },
     );
     ScrollArea::new().auto_hide().with(sheet)
 }
-
-fn hint() -> Element {
-    Flex::row()
-        .padding(Insets::symmetric(SIDE, 14.))
-        .with([Label::new("Select one node to see its settings.").into()])
-}
-
-fn sheet(document: Document, node: &Node) -> Element {
-    let mut rows = vec![head(document, node)];
-    for property in node.kind().properties() {
-        rows.push(row(document, node, property));
-        if matches!(property.holds, Holds::Gradient(..)) {
-            rows.push(ramp(document, node.id(), property.key));
-        }
-    }
-    if rows.len() == 1 {
-        let none = Label::new("Nothing can be set here.").into();
-        rows.push(
-            Flex::row()
-                .padding(Insets::symmetric(SIDE, 8.))
-                .with([none]),
-        );
-    }
+fn column(rows: Vec<Element>) -> Element {
     Flex::column()
-        .cross_align(Align::Fill)
         .padding(Insets::symmetric(0., 8.))
+        .cross_align(Align::Fill)
         .with(rows)
 }
+fn text(text: &str) -> Element {
+    Flex::row()
+        .padding(Insets::symmetric(SIDE, 8.))
+        .with([Label::new(text).into()])
+}
 
-/// Calls `change` when a signal gets another value than it had at first.
-fn on_change<T: Clone + PartialEq + 'static>(value: Signal<T>, change: impl Fn(T) + 'static) {
-    let mut last = value.get_untracked();
-    effect(move || {
-        let now = value.get();
-        if now != last {
-            last = now.clone();
-            untrack(|| change(now));
-        }
+/// The effect itself, while nothing is selected.
+fn whole(document: Document) -> Element {
+    let effect = untrack(|| document.effect());
+    let name = signal(effect.name().to_owned());
+    on_change(name, move |name| document.set_name(&name));
+    let seed = signal(f64::from(effect.seed));
+    on_change(seed, move |v| document.set_seed(v as u32));
+    let number = NumberField::new("Seed", seed, 0. ..=f64::from(u32::MAX))
+        .precision(0)
+        .unlabelled();
+    let dice = button(look::DICE, "Another seed", move |_| {
+        // Spreads well, and the same click can be found again by its number.
+        let next = (seed.get_untracked() as u32).wrapping_mul(0x9e37_79b1);
+        seed.set(f64::from(next.wrapping_add(0x6d2b_79f5)));
+        document.settle();
     });
+    column(vec![
+        plain(
+            "Effect",
+            TextField::new(name).named("Name of the effect"),
+            None,
+        ),
+        plain("Seed", number, Some(dice)),
+        text("Another seed gives the same effect with other chances."),
+        text("Select a node in the graph to see its settings."),
+    ])
+}
+/// Nodes of different kinds.
+fn mixed(document: Document, many: usize) -> Element {
+    let buttons = [
+        Button::new("Turn on or off", move || {
+            document.switch(&document.selection.get_untracked());
+        })
+        .into(),
+        Button::new("Duplicate", move || document.duplicate()).into(),
+        Button::new("Delete", move || {
+            document.apply(crate::document::Edit::Delete(
+                document.selection.get_untracked(),
+            ));
+        })
+        .into(),
+    ];
+    let row = Flex::row()
+        .spacing(8.)
+        .padding(Insets::symmetric(SIDE, 8.))
+        .with(buttons);
+    column(vec![
+        text(&format!("{many} nodes of different kinds")),
+        row,
+        text("Nodes of one kind can be set together."),
+    ])
+}
+
+/// A name and a field that belong to no node.
+fn plain(name: &'static str, field: impl Into<Element>, more: Option<Element>) -> Element {
+    let row = Plain {
+        name,
+        text: TextCache::default(),
+    };
+    Element::new(row).child(field).children(more)
+}
+struct Plain {
+    name: &'static str,
+    text: TextCache,
+}
+impl Widget for Plain {
+    fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::new(Extent::expanding(0., 0.), Extent::fixed(ROW))
+    }
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        let r = cx.rect();
+        let (left, right) = (r.x() + field_at(r.width()), right_of_field(r));
+        cx.place_child(0, Rect::new(left, r.y() + 3., right, r.max.y - 3.));
+        if cx.child_count() > 1 {
+            cx.place_child(1, Rect::from_xywh(right + 4., r.y() + 3., 26., 26.));
+        }
+    }
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        name(cx, &mut self.text, self.name, look::LABEL);
+    }
+}
+/// The name of a row, and the dots that lead to its field.
+fn name(cx: &mut PaintCx<'_>, cache: &mut TextCache, name: &str, ink: Color) {
+    let r = cx.rect();
+    let end = r.x() + field_at(r.width()) - 8.;
+    let text = cache.get_elided(cx.fonts(), name, &look::text(1.), end - r.x() - NAME);
+    let size = text.size();
+    let y = (r.y() + (ROW - size.height) / 2.).round();
+    cx.list().text(Point::new(r.x() + NAME, y), &text, ink);
+    let y = r.y() + ROW / 2. + 5.;
+    let from = Point::new(r.x() + NAME + size.width + 4., y);
+    if from.x < end {
+        dashes(cx.list(), from, Point::new(end, y), [1., 3.], look::WIRE);
+    }
+}
+
+fn sheet(document: Document, node: &Node, many: usize) -> Element {
+    let mut rows = vec![head(document, node, many)];
+    for property in node.kind().properties() {
+        add(&mut rows, document, node, property);
+    }
+    if rows.len() == 1 {
+        rows.push(text("Nothing can be set here."));
+    }
+    column(rows)
+}
+/// Adds the row of a setting, and below it what does not fit into one.
+fn add(rows: &mut Vec<Element>, document: Document, node: &Node, property: &'static Property) {
+    let large = signal(false);
+    rows.push(row(document, node, property, large));
+    match property.holds {
+        Holds::Gradient(..) => rows.push(ramp(document, node.id(), property.key)),
+        Holds::Curve(_) => rows.push(curves::graph(document, node.id(), property.key, large)),
+        _ => {}
+    }
 }
 
 /// The icon and the name, which can be changed.
-fn head(document: Document, node: &Node) -> Element {
+fn head(document: Document, node: &Node, many: usize) -> Element {
+    let top = Head {
+        kind: node.kind(),
+        icon: IconText::default(),
+    };
+    if many > 1 {
+        let text = format!("{many} × {}, set together", node.kind().name());
+        return Element::new(top).child(Label::new(text));
+    }
     let (id, name) = (node.id(), signal(node.name.clone()));
     on_change(name, move |name| document.rename(id, &name));
     let field = TextField::new(name).named("Name of the node");
-    Element::new(Head {
-        kind: node.kind(),
-        icon: IconText::default(),
-    })
-    .child(field)
+    Element::new(top).child(field)
 }
 struct Head {
     kind: Kind,
@@ -93,7 +229,8 @@ impl Widget for Head {
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let r = cx.rect();
-        let field = Rect::new(r.x() + 46., r.y() + 3., r.max.x - SIDE, r.y() + 31.);
+        let right = (r.max.x - SIDE).min(right_of_field(r) + RIGHT - SIDE);
+        let field = Rect::new(r.x() + 46., r.y() + 3., right, r.y() + 31.);
         cx.place_child(0, field);
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
@@ -104,7 +241,12 @@ impl Widget for Head {
     }
 }
 
-fn row(document: Document, node: &Node, property: &'static Property) -> Element {
+fn row(
+    document: Document,
+    node: &Node,
+    property: &'static Property,
+    large: Signal<bool>,
+) -> Element {
     let (id, key) = (node.id(), property.key);
     let mut drag = None;
     let field: Element = match property.holds {
@@ -153,10 +295,32 @@ fn row(document: Document, node: &Node, property: &'static Property) -> Element 
             ComboBox::new(names, value).named(property.label).into()
         }
         Holds::Gradient(..) => blend(document, node, property),
+        Holds::Curve(_) => {
+            let icon = move || {
+                let icon = if large.get() { look::SMALL } else { look::FULL };
+                (icon, false)
+            };
+            let act = move |_: &mut EventCx<'_>| large.update(|l| *l = !*l);
+            let button = changing(icon, "Larger or smaller", act);
+            Flex::row().with([button])
+        }
     };
     let reset = button(look::RESET, "Back to the default", move |_| {
         document.reset(id, key)
     });
+    let star = move || {
+        let node = document.node(id);
+        let on = node.is_some_and(|n| n.favorites().contains(key));
+        (if on { look::STAR_ON } else { look::STAR }, on)
+    };
+    let star = changing(star, "Keep among the favorites", move |_| {
+        document.favor(id, key)
+    });
+    let mut children = vec![field, reset, star];
+    // Notes are not part of what plays.
+    if matches!(property.holds, Holds::Number { .. }) && node.kind() != Kind::Note {
+        children.push(ring(document, id, key));
+    }
     let row = Row {
         document,
         id,
@@ -165,7 +329,35 @@ fn row(document: Document, node: &Node, property: &'static Property) -> Element 
         held: None,
         name: TextCache::default(),
     };
-    Tooltip::new(property.about).with(Element::new(row).children([field, reset]))
+    Tooltip::new(property.about).with(Element::new(row).children(children))
+}
+
+/// The ring in front of a number: full while a link drives it, and a way to such a link.
+fn ring(document: Document, id: NodeId, key: &'static str) -> Element {
+    let driven = move || document.driver(id, key).is_some();
+    let act = move |cx: &mut EventCx<'_>| {
+        let mut entries = vec![];
+        if untrack(driven) {
+            let act = move |_: &mut EventCx<'_>| document.release(id, key);
+            entries.push(MenuEntry::item("Type it again", None, act));
+        }
+        entries.extend([Kind::Curve, Kind::Envelope, Kind::Wave].map(|kind| {
+            let title = format!("Change it over time with a new {}", kind.name());
+            MenuEntry::item(title, None, move |_| document.drive(id, key, kind))
+        }));
+        Dropdown::new(entries).open(cx);
+    };
+    crate::parts::drawn("Let something drive it", 26., act, move |cx, r, ink| {
+        let c = r.center();
+        let ring = Rect::from_xywh(c.x - 5., c.y - 5., 10., 10.);
+        if driven() {
+            let color = look::color(vfx_model::Carries::Number);
+            cx.list().fill_rounded_rect(ring, 5., color);
+        } else {
+            let ring_ink = Border::new(1.2, ink.with_alpha(0.7));
+            cx.list().stroke_rounded_rect(ring, 5., ring_ink);
+        }
+    })
 }
 
 /// How the colours of a gradient become each other.
@@ -255,32 +447,45 @@ impl Widget for Row {
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let r = cx.rect();
-        let right = (r.max.x - RESET - 4.).max(r.x() + FIELD);
-        let field = Rect::new(r.x() + FIELD, r.y() + 3., right, r.max.y - 3.);
-        cx.place_child(0, field);
+        let (left, right) = (r.x() + field_at(r.width()), right_of_field(r));
+        cx.place_child(0, Rect::new(left, r.y() + 3., right, r.max.y - 3.));
+        let place = |i: f32| Rect::from_xywh(right + 4. + i * 28., r.y() + 3., 26., 26.);
         let reset = if self.is_changed() {
-            Rect::from_xywh(right + 2., r.y() + 3., 26., 26.)
+            place(0.)
         } else {
             Rect::ZERO
         };
         cx.place_child(1, reset);
+        cx.place_child(2, place(1.));
+        if cx.child_count() > 3 {
+            cx.place_child(3, Rect::from_xywh(r.x() + 4., r.y() + 3., 26., 26.));
+        }
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        let r = cx.rect();
-        let name = (self.name).get(cx.fonts(), self.property.label, &look::text(1.));
-        let y = (r.center().y - name.size().height / 2.).round();
         let ink = if self.held.is_some() || self.is_changed() {
             look::TITLE
         } else {
             look::LABEL
         };
-        cx.list().text(Point::new(r.x() + SIDE, y), &name, ink);
+        name(cx, &mut self.name, self.property.label, ink);
+        // How far it is from its lowest to its highest value, where that says something.
+        if let (Some(scrub), Holds::Number { range, .. }) = (&self.drag, self.property.holds)
+            && range.1 - range.0 <= 1.
+        {
+            let r = cx.rect();
+            let (left, right) = (r.x() + field_at(r.width()), right_of_field(r));
+            let share = (scrub.value.get() as f32 - range.0) / (range.1 - range.0);
+            let y = r.max.y - 3.;
+            let line = Rect::new(left, y, left + (right - left) * share, y + 2.);
+            cx.list().fill_rect(line, look::SELECTED);
+        }
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
         let Some(scrub) = &self.drag else {
             return Propagation::Continue;
         };
-        let on_name = |p: Point| p.x < cx.rect().x() + FIELD;
+        let row = cx.rect();
+        let on_name = |p: Point| p.x < row.x() + field_at(row.width());
         match event {
             Event::PointerDown {
                 button: PointerButton::Primary,
@@ -360,12 +565,8 @@ struct Ramp {
 }
 impl Ramp {
     fn bar(r: Rect) -> Rect {
-        Rect::new(
-            r.x() + SIDE + 6.,
-            r.y() + 6.,
-            r.max.x - SIDE - 6.,
-            r.y() + 32.,
-        )
+        let right = (r.max.x - SIDE - 6.).min(right_of_field(r) + RIGHT);
+        Rect::new(r.x() + SIDE + 6., r.y() + 6., right, r.y() + 32.)
     }
     /// The gradient as it is now. The blend is changed elsewhere.
     fn now(&self) -> Option<Gradient> {
@@ -603,7 +804,7 @@ mod tests {
     fn dragging_a_name_changes_its_number_as_one_step() {
         let mut desk = Desk::new("Sparks");
         let before = desk.node().number("rate").unwrap();
-        desk.drag(PointerButton::Primary, (20., line(0)), (70., line(0)));
+        desk.drag(PointerButton::Primary, (50., line(0)), (100., line(0)));
         let after = desk.node().number("rate").unwrap();
         assert!(
             (after - before * 1.5).abs() < before * 0.02,
@@ -613,7 +814,7 @@ mod tests {
         assert_eq!(desk.node().number("rate"), Some(before));
         // The panel follows, so the next drag begins at the old number.
         desk.frames();
-        desk.drag(PointerButton::Primary, (20., line(0)), (30., line(0)));
+        desk.drag(PointerButton::Primary, (50., line(0)), (60., line(0)));
         let after = desk.node().number("rate").unwrap();
         assert!((after - before * 1.1).abs() < before * 0.02, "{after}");
     }
@@ -635,19 +836,36 @@ mod tests {
     fn a_changed_setting_can_go_back_to_its_default() {
         let mut desk = Desk::new("Sparks");
         assert!(desk.node().settings().contains_key("rate"));
-        let at = (300. - RESET + 10., line(0));
+        let at = (300. - RIGHT + 15., line(0));
         desk.drag(PointerButton::Primary, at, at);
         assert!(!desk.node().settings().contains_key("rate"));
         // Its size never was changed, so there is no button.
         let settings = desk.node().settings().clone();
-        let at = (300. - RESET + 10., line(2));
+        let at = (300. - RIGHT + 15., line(2));
         desk.drag(PointerButton::Primary, at, at);
         assert_eq!(*desk.node().settings(), settings);
     }
     #[test]
+    fn a_star_keeps_a_setting_at_hand() {
+        let mut desk = Desk::new("Sparks");
+        let at = (300. - RIGHT + 45., line(0));
+        desk.drag(PointerButton::Primary, at, at);
+        assert!(desk.node().favorites().contains("rate"));
+        // There it can be changed while nothing is selected.
+        let id = desk.document.selected().unwrap();
+        desk.document.selection.set(Default::default());
+        desk.ui = Ui::with_theme(fonts(), theme(), favorites(desk.document));
+        desk.ui.set_size(Size::new(300., 600.));
+        desk.frames();
+        let rate = |desk: &Desk| desk.document.node(id).unwrap().number("rate").unwrap();
+        let before = rate(&desk);
+        desk.drag(PointerButton::Primary, (50., line(0)), (100., line(0)));
+        assert!(rate(&desk) > before * 1.4);
+    }
+    #[test]
     fn a_driven_number_cannot_be_dragged() {
         let mut desk = Desk::new("Embers");
-        desk.drag(PointerButton::Primary, (20., line(1)), (90., line(1)));
+        desk.drag(PointerButton::Primary, (50., line(1)), (110., line(1)));
         assert_eq!(desk.node().number("amount"), Some(1.));
     }
     #[test]

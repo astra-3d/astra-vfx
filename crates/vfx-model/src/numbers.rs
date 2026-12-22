@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 /// They depend on nothing but the effect and the time, so moments can be asked for in any
 /// order, and every system gives the same bits.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Numbers(BTreeMap<(NodeId, &'static str), f32>);
+pub struct Numbers {
+    settings: BTreeMap<(NodeId, &'static str), f32>,
+    given: BTreeMap<NodeId, f32>,
+}
 
 impl Numbers {
     /// The numbers at a time in seconds.
@@ -40,12 +43,19 @@ impl Numbers {
                 given.insert(node.id(), value);
             }
         }
-        Self(numbers)
+        Self {
+            settings: numbers,
+            given,
+        }
+    }
+    /// The number that a node gives. None if it is off or gives none.
+    pub fn given(&self, node: NodeId) -> Option<f32> {
+        self.given.get(&node).copied()
     }
     /// A number. None if there is no such setting, or it is not a number.
     pub fn get(&self, node: NodeId, key: &str) -> Option<f32> {
         let own = self
-            .0
+            .settings
             .range((node, "")..)
             .take_while(|((id, _), _)| *id == node);
         own.into_iter()
@@ -68,6 +78,18 @@ fn give(node: &Node, numbers: &BTreeMap<(NodeId, &'static str), f32>, time: f32)
                 _ => 0.5 - 0.5 * libm::cosf(turn * std::f32::consts::TAU),
             };
             Some(of("low") + (of("high") - of("low")) * share)
+        }
+        Kind::Curve => {
+            let gone = (time - of("start")).max(0.) / of("duration");
+            let share = match node.choice("repeat")? {
+                "Again" => gone - libm::floorf(gone),
+                "Back and forth" => {
+                    let half = gone / 2.;
+                    1. - (2. * (half - libm::floorf(half)) - 1.).abs()
+                }
+                _ => gone.min(1.),
+            };
+            Some(of("low") + (of("high") - of("low")) * node.curve("curve")?.at(share))
         }
         Kind::Envelope => {
             let since = time - of("start");
@@ -96,6 +118,32 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-5
+    }
+
+    #[test]
+    fn a_curve_goes_once_again_or_back_and_forth() {
+        for (repeat, at) in [
+            ("Once", [0., 0., 0.5, 1., 1.]),
+            ("Again", [0., 0., 0.5, 0.25, 0.5]),
+            ("Back and forth", [0., 0., 0.5, 0.75, 0.5]),
+        ] {
+            let mut e = Effect::new("Test");
+            let curve = e.add(Kind::Curve, "").unwrap();
+            let source = e.add(Kind::Source, "").unwrap();
+            e.set(curve, "repeat", Value::Choice(repeat.into()))
+                .unwrap();
+            e.set(curve, "curve", Value::Curve(crate::Preset::Up.curve()))
+                .unwrap();
+            e.set(curve, "start", Value::Number(1.)).unwrap();
+            e.set(curve, "duration", Value::Number(2.)).unwrap();
+            e.connect((curve, "number"), (source, "amount")).unwrap();
+            let there = [0., 1., 2., 3.5, 4.];
+            let there = there.map(|t| Numbers::at(&e, t).get(source, "amount").unwrap());
+            assert!(
+                there.iter().zip(at).all(|(a, b)| close(*a, b)),
+                "{repeat} {there:?}"
+            );
+        }
     }
 
     #[test]

@@ -3,35 +3,42 @@
 //! ```text
 //! astra-vfx [EFFECT.avfx | --example NAME]     open a window
 //! astra-vfx … --write OUT.avfx                 write the effect to a file, no window
-//! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS] [--select NODE]
+//! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS] [--select NODE] [--tab NAME]
 //!                                              draw the window into a picture, no window
 //! astra-vfx … --frames N                       open a window, exit after N frames
 //! astra-vfx … --seconds N                      open a window, exit after N seconds
 //! ```
 
+mod bars;
 mod board;
+mod curves;
 mod document;
+mod files;
 mod graph;
+mod hands;
+mod library;
 mod look;
+mod parts;
 mod player;
 mod settings;
+mod timeline;
 mod view;
 mod window;
 
 use astra::Size;
 use astra::app::{AppOptions, WindowOptions};
-use astra::render::{GpuContext, Renderer, wgpu};
-use astra::ui::Ui;
 use document::Document;
+use files::Keeper;
 use look::{fonts, theme};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::Duration;
 use vfx_model::Effect;
 use vfx_model::examples::EXAMPLES;
 
 const USAGE: &str = "usage: astra-vfx [EFFECT.avfx | --example NAME]
-       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] | --frames N | --seconds N]";
+       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] [--tab NAME] | --frames N | --seconds N]";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -44,6 +51,7 @@ struct Args {
     time: Option<f32>,
     seconds: Option<u64>,
     select: Option<String>,
+    tab: Option<usize>,
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -54,6 +62,12 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         match arg.as_str() {
             "--example" => found.example = Some(value()?),
             "--select" => found.select = Some(value()?),
+            "--tab" => {
+                let v = value()?;
+                let tab = window::TABS.iter().position(|t| t.eq_ignore_ascii_case(&v));
+                let names = window::TABS.join(", ");
+                found.tab = Some(tab.ok_or_else(|| format!("--tab expects one of {names}"))?);
+            }
             "--write" => found.write = Some(value()?.into()),
             "--screenshot" => found.screenshot = Some(value()?.into()),
             "--size" => {
@@ -124,7 +138,7 @@ fn run(args: Args) -> Result<(), String> {
     if let Some(path) = &args.screenshot {
         let size = args.size.unwrap_or((1600, 900));
         let time = args.time.unwrap_or(0.5);
-        return screenshot(effect, path, size, time, args.select.as_deref());
+        return screenshot(effect, path, size, time, args.select.as_deref(), args.tab);
     }
     let options = AppOptions {
         window: WindowOptions {
@@ -132,7 +146,7 @@ fn run(args: Args) -> Result<(), String> {
             size: Size::new(1440., 860.),
             min_size: Some(Size::new(640., 400.)),
             resizable: true,
-            custom_title_bar: false,
+            custom_title_bar: true,
         },
         background: theme().anchors.surface,
         text_hinting: false,
@@ -141,10 +155,39 @@ fn run(args: Args) -> Result<(), String> {
         theme: theme(),
         ..AppOptions::default()
     };
-    let file = args.file;
+    let named = args.file.is_some() || args.example.is_some();
+    // Counted frames are for trying it out, which should leave nothing behind.
+    let trying = args.frames.is_some() || args.seconds.is_some();
+    let kept = files::folder().filter(|_| !trying).and_then(Keeper::new);
+    let (keeper, left) = kept.map_or((None, None), |(k, left)| (Some(Rc::new(k)), left));
+    let (file, mine) = (args.file, keeper.clone());
     let report = astra::run_ui(options, fonts, move || {
-        window::root(Document::new(effect, file))
+        let document = match left {
+            Some((file, effect)) if !named => {
+                let document = Document::new(effect, file);
+                document.unsaved();
+                document
+            }
+            left => {
+                let document = Document::new(effect, file);
+                if let (Some((_, left)), Some(keeper)) = (left, &mine)
+                    && keeper.put_aside(&left)
+                {
+                    let text = "Something was not saved last time. It is in File, Open recent.";
+                    document.tell(text);
+                }
+                document
+            }
+        };
+        if let Some(keeper) = mine {
+            document.keep(keeper);
+        }
+        window::root(document)
     });
+    // Whatever closed the window, the last changes are on the disk before the program ends.
+    if let Some(keeper) = keeper {
+        keeper.finish();
+    }
     let report = report.map_err(|e| e.to_string())?;
     println!("{} frames on {}", report.frames, report.adapter);
     Ok(())
@@ -163,42 +206,26 @@ fn example(name: &str) -> Result<Effect, String> {
 fn screenshot(
     effect: Effect,
     path: &Path,
-    (width, height): (u32, u32),
+    size: (u32, u32),
     time: f32,
     select: Option<&str>,
+    tab: Option<usize>,
 ) -> Result<(), String> {
-    let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
-    let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
     let document = Document::new(effect, None);
     document.player.show(time);
     if let Some(name) = select.filter(|name| !document.select_named(name)) {
         return Err(format!("there is no node {name}"));
     }
-    let mut ui = Ui::with_theme(fonts(), theme(), window::root(document));
-    ui.set_size(Size::new(width as f32, height as f32));
-    ui.frame(Duration::ZERO);
-    // Late enough for transitions to end.
-    let (list, _) = ui.frame(Duration::from_millis(450));
-    let background = theme().anchors.surface;
-    let drawn = renderer.render_to_image(&gpu, list, width, height, 1., background);
-    let (image, _) = drawn.map_err(|e| e.to_string())?;
-    let trouble = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let file = std::fs::File::create(path).map_err(|e| trouble(&e))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width, image.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let written = encoder
-        .write_header()
-        .and_then(|mut w| w.write_image_data(&image.pixels));
-    written.map_err(|e| trouble(&e))?;
-    println!("wrote {} on {}", path.display(), gpu.adapter_summary());
+    document.layout.tab.set(tab.unwrap_or(window::DETAILS));
+    let adapter = view::draw(window::root(document), path, size, 1.)?;
+    println!("wrote {} on {adapter}", path.display());
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use astra::ui::Role;
+    use astra::ui::{Role, Ui};
 
     fn args(text: &str) -> Result<Args, String> {
         parse(text.split_whitespace().map(String::from))
@@ -215,6 +242,7 @@ mod tests {
             "--time NaN",
             "--frames x",
             "--write",
+            "--tab nothing",
             "--magic",
             "a b",
         ] {

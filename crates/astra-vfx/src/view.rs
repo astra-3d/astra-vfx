@@ -1,14 +1,21 @@
-//! The 3D view: the particles of the effect and the outlines of its shapes.
+//! The 3D view: what the effect looks like and the outlines of its shapes.
 
 use crate::document::Document;
+use crate::hands::hands;
 use crate::look;
 use crate::player::{Moment, Solvers};
+use astra::layout::{Extent, SizeHint};
 use astra::reactive::untrack;
 use astra::render::GpuFrame;
-use astra::ui::{Element, Event, EventCx, Propagation};
+use astra::render::{GpuContext, Renderer, wgpu};
+use astra::ui::{ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Ui, Widget};
 use astra::viewport::Viewport;
-use astra::{Color, CursorIcon, Key, NamedKey, Point, PointerButton};
+use astra::widgets::Dialog;
+use astra::{Color, FileDialogMode, FileDialogRequest, Size};
+use std::f32::consts::{FRAC_PI_2, PI};
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use vfx_draw::{Eye, Glow, Line, Stage, Target, Vec3, outline};
 use vfx_gpu::Gpu;
 use vfx_model::Kind;
@@ -19,11 +26,12 @@ struct Scene {
     lines: Vec<Line>,
     plan: Arc<Plan>,
     moment: Moment,
+    floor: bool,
 }
 impl PartialEq for Scene {
     fn eq(&self, o: &Self) -> bool {
         let same = Arc::ptr_eq(&self.plan, &o.plan) && self.moment == o.moment;
-        same && self.eye == o.eye && self.lines == o.lines
+        same && self.floor == o.floor && self.eye == o.eye && self.lines == o.lines
     }
 }
 /// What draws the view, on the device of the window.
@@ -35,6 +43,9 @@ struct Drawing {
 
 /// The lines of all shapes that are on, at a step.
 fn shapes(document: Document, step: u32) -> Vec<Line> {
+    if !document.layout.outlines.get() {
+        return vec![];
+    }
     let selection = document.selection.get();
     let bodies = document.player.plan.with(|p| p.bodies(step));
     let lines = bodies.into_iter().flat_map(|(id, body)| {
@@ -61,16 +72,143 @@ fn plain(color: Color) -> [f32; 3] {
     [color.r, color.g, color.b]
 }
 
+/// Where one can look from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Front,
+    Back,
+    Left,
+    Right,
+    Above,
+    Below,
+}
+impl Side {
+    pub const ALL: [Self; 6] = [
+        Self::Front,
+        Self::Back,
+        Self::Left,
+        Self::Right,
+        Self::Above,
+        Self::Below,
+    ];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Front => "The front",
+            Self::Back => "The back",
+            Self::Left => "The left",
+            Self::Right => "The right",
+            Self::Above => "Above",
+            Self::Below => "Below",
+        }
+    }
+    /// The side at an end of the axis X, Y or Z.
+    pub const fn along(axis: usize, positive: bool) -> Self {
+        match (axis, positive) {
+            (0, true) => Self::Right,
+            (0, false) => Self::Left,
+            (1, true) => Self::Above,
+            (1, false) => Self::Below,
+            (_, true) => Self::Front,
+            (_, false) => Self::Back,
+        }
+    }
+    /// Around the upright axis and above the floor, in radians.
+    pub const fn angles(self) -> (f32, f32) {
+        match self {
+            Self::Front => (0., 0.),
+            Self::Back => (PI, 0.),
+            Self::Left => (-FRAC_PI_2, 0.),
+            Self::Right => (FRAC_PI_2, 0.),
+            // Straight down there would be no telling where the top is.
+            Self::Above => (0., 1.55),
+            Self::Below => (0., -1.55),
+        }
+    }
+}
+
+/// Asks for a file and draws the 3D view into it, twice as large as most screens.
+pub fn picture(cx: &mut EventCx<'_>, document: Document) {
+    let ask = FileDialogRequest {
+        title: "Save a picture".into(),
+        mode: FileDialogMode::Save,
+        filters: vec![("PNG".into(), vec!["png".into()])],
+        ..Default::default()
+    };
+    let Some(mut path) = cx.pick_path(&ask) else {
+        return;
+    };
+    if path.extension().is_none() {
+        path.set_extension("png");
+    }
+    let drawn = untrack(|| {
+        // Another window's worth of everything, so that this one is not disturbed.
+        let copy = Document::new((*document.effect()).clone(), None);
+        copy.player.playing.set(false);
+        copy.player.moment.set(document.player.moment.get());
+        copy.eye.set(document.eye.get());
+        copy.layout.floor.set(document.layout.floor.get());
+        copy.layout.outlines.set(false);
+        draw(stage(copy), &path, (3840, 2160), 1.)
+    });
+    match drawn {
+        Ok(_) => document.tell(format!("Saved {}", path.display())),
+        Err(e) => Dialog::error(cx, &e),
+    }
+}
+/// Draws an interface into a file, without a window. Says on what.
+pub fn draw(
+    root: Element,
+    path: &Path,
+    (width, height): (u32, u32),
+    scale: f32,
+) -> Result<String, String> {
+    let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
+    let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+    let mut ui = Ui::with_theme(look::fonts(), look::theme(), root);
+    ui.set_size(Size::new(width as f32 / scale, height as f32 / scale));
+    ui.frame(Duration::ZERO);
+    // Late enough for transitions to end.
+    let (list, _) = ui.frame(Duration::from_millis(450));
+    let back = look::BAR;
+    let drawn = renderer.render_to_image(&gpu, list, width, height, scale, back);
+    let (image, _) = drawn.map_err(|e| e.to_string())?;
+    let mut bytes = vec![];
+    let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let written = encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(&image.pixels));
+    written.map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::document::write(path, &bytes)?;
+    Ok(gpu.adapter_summary())
+}
+
+/// The picture with everything that lies over it.
+struct View;
+impl Widget for View {
+    fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::new(Extent::expanding(0., 0.), Extent::expanding(0., 0.))
+    }
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        let r = cx.rect();
+        cx.place_child(0, r);
+        cx.place_child(1, r);
+    }
+    fn paint(&mut self, _: &mut PaintCx<'_>) {}
+}
 pub fn view(document: Document) -> Element {
-    let mut drag: Option<(PointerButton, Point)> = None;
+    Element::new(View).children([stage(document), hands(document)])
+}
+
+/// The picture itself.
+fn stage(document: Document) -> Element {
     let mut drawing: Option<Drawing> = None;
-    let (mut is_new, mut has_keys) = (true, false);
     let view = Viewport::new(
         "3D view",
         move |cx| {
             let player = document.player;
-            // The first time in any case, to take the keyboard.
-            if player.moves() || std::mem::take(&mut is_new) {
+            if player.moves() {
                 cx.request_animation();
             }
             let moment = player.moment.get();
@@ -79,6 +217,7 @@ pub fn view(document: Document) -> Element {
                 lines: shapes(document, moment.step),
                 plan: player.plan.get(),
                 moment,
+                floor: document.layout.floor.get(),
             }
         },
         move |scene: &Scene, frame: GpuFrame<'_>| {
@@ -94,7 +233,12 @@ pub fn view(document: Document) -> Element {
                 view: frame.target.view,
                 size: [frame.target.width, frame.target.height],
             };
-            let colors = [look::CANVAS, look::WIRE].map(plain);
+            let floor = if scene.floor {
+                look::WIRE
+            } else {
+                look::CANVAS
+            };
+            let colors = [look::CANVAS, floor].map(plain);
             if let Some(d) = &mut drawing {
                 let (points, lines) = d.solvers.go(&scene.plan, scene.moment);
                 let (queue, encoder, eye) = (&gpu.queue, frame.encoder, scene.eye);
@@ -106,10 +250,6 @@ pub fn view(document: Document) -> Element {
     )
     .on_event(move |cx, event| {
         if let Event::AnimationFrame { elapsed } = event {
-            // Without this, keys reach nothing until somebody clicks.
-            if !std::mem::replace(&mut has_keys, true) {
-                cx.request_focus();
-            }
             if untrack(|| document.player.moves()) {
                 document.player.tick(*elapsed);
                 // Also when no step was due, or it would stand still until the next event.
@@ -117,78 +257,17 @@ pub fn view(document: Document) -> Element {
             }
             return Propagation::Stop;
         }
-        navigate(document, &mut drag, cx, event)
+        Propagation::Continue
     });
     Element::new(view)
-}
-
-fn navigate(
-    document: Document,
-    drag: &mut Option<(PointerButton, Point)>,
-    cx: &mut EventCx<'_>,
-    event: &Event,
-) -> Propagation {
-    let change = |by: &dyn Fn(&mut Eye)| document.eye.update(|eye| by(eye));
-    match event {
-        Event::PointerDown {
-            clicks: 2,
-            button: PointerButton::Primary,
-            ..
-        } => document.see_all(),
-        Event::PointerDown {
-            position, button, ..
-        } => {
-            *drag = Some((*button, *position));
-            cx.set_cursor(CursorIcon::Grabbing);
-        }
-        Event::PointerMove { position } => {
-            let Some((button, from)) = *drag else {
-                return Propagation::Continue;
-            };
-            let by = *position - from;
-            *drag = Some((button, *position));
-            let height = cx.rect().height().max(1.);
-            let pan = button != PointerButton::Primary || cx.modifiers().shift;
-            change(&|eye| {
-                if pan {
-                    eye.pan(by.x / height, by.y / height);
-                } else {
-                    eye.orbit(-by.x * 0.008, by.y * 0.008);
-                }
-            });
-            cx.set_cursor(CursorIcon::Grabbing);
-        }
-        Event::PointerUp { .. } | Event::WindowFocusLost | Event::FocusOut => *drag = None,
-        Event::Scroll { delta, .. } => {
-            let steps = delta.zoom_steps();
-            change(&|eye| eye.zoom(steps));
-        }
-        Event::Key(k) if k.pressed && !cx.modifiers().command() => {
-            let (yaw, pitch) = match &k.key {
-                Key::Named(NamedKey::ArrowLeft) => (0.1, 0.),
-                Key::Named(NamedKey::ArrowRight) => (-0.1, 0.),
-                Key::Named(NamedKey::ArrowUp) => (0., 0.08),
-                Key::Named(NamedKey::ArrowDown) => (0., -0.08),
-                Key::Character(c) if c.eq_ignore_ascii_case("f") => {
-                    document.see_all();
-                    return Propagation::Stop;
-                }
-                _ => return Propagation::Continue,
-            };
-            change(&|eye| eye.orbit(yaw, pitch));
-        }
-        _ => return Propagation::Continue,
-    }
-    Propagation::Stop
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::look::{fonts, theme};
-    use astra::Size;
-    use astra::ui::{InputEvent, Ui};
-    use std::time::Duration;
+    use astra::ui::InputEvent;
+    use astra::{Key, NamedKey, Point, PointerButton};
     use vfx_model::examples::EXAMPLES;
 
     /// Frames as a window makes them: only when the interface asks for one.
@@ -233,12 +312,17 @@ mod tests {
             });
         };
         // Nowhere yet, in the view, on free space of the graph, and on a button of its bar.
-        let places = [
-            None,
-            Some((300., 200.)),
-            Some((20., 800.)),
-            Some((1379., 417.)),
-        ];
+        let middle = |ui: &mut Ui, name: &str| {
+            let tree = ui.access_tree();
+            let mut all = tree.nodes.iter();
+            let found = all.find(|n| n.label.as_deref() == Some(name));
+            let c = found.unwrap_or_else(|| panic!("{name}")).rect.center();
+            (c.x, c.y)
+        };
+        let (graph, _) = document.view.get_untracked().unwrap();
+        let free = (graph.x() + 6., graph.y() + 6.);
+        let on_bar = middle(&mut ui, "Show what is selected");
+        let places = [None, Some((300., 200.)), Some(free), Some(on_bar)];
         for place in places {
             if let Some((x, y)) = place {
                 ui.handle_input(InputEvent::PointerMove(Point::new(x, y)));
@@ -259,7 +343,8 @@ mod tests {
         // In a text it is a space, and nothing else.
         document.select_named("Core");
         watch(&mut ui, 0.2, 0.2, 60.);
-        ui.handle_input(InputEvent::PointerMove(Point::new(1250., 60.)));
+        let (x, y) = middle(&mut ui, "Name of the node");
+        ui.handle_input(InputEvent::PointerMove(Point::new(x, y)));
         for pressed in [true, false] {
             ui.handle_input(InputEvent::PointerButton { button, pressed });
         }
@@ -276,14 +361,17 @@ mod tests {
         assert_eq!((name.len(), name.replace(' ', "").as_str()), (5, "Core"));
         // Held down in the graph, it moves the graph and nothing else.
         let before = playing();
-        ui.handle_input(InputEvent::PointerMove(Point::new(20., 800.)));
+        ui.handle_input(InputEvent::PointerMove(Point::new(free.0, free.1)));
         for pressed in [true, false] {
             ui.handle_input(InputEvent::PointerButton { button, pressed });
         }
         press(&mut ui, true);
         for pressed in [true, false] {
             ui.handle_input(InputEvent::PointerButton { button, pressed });
-            ui.handle_input(InputEvent::PointerMove(Point::new(60., 780.)));
+            ui.handle_input(InputEvent::PointerMove(Point::new(
+                free.0 + 40.,
+                free.1 + 20.,
+            )));
         }
         press(&mut ui, false);
         assert_eq!(playing(), before);

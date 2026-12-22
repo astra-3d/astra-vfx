@@ -10,7 +10,8 @@ fn the_table_is_sound() {
     let mut names = BTreeSet::new();
     for &kind in Kind::ALL {
         assert!(names.insert(kind.name()), "two are called {}", kind.name());
-        assert!(!(kind.inputs().is_empty() && kind.outputs().is_empty()));
+        let pins = kind != Kind::Note;
+        assert!(!pins || !(kind.inputs().is_empty() && kind.outputs().is_empty()));
         // A link names its end by a key, whether it is a pin or a setting.
         let mut keys = BTreeSet::new();
         let inputs = kind.inputs().iter().map(|i| i.key);
@@ -25,6 +26,7 @@ fn the_table_is_sound() {
                 }
                 Holds::Choice(names) => assert!(names.len() > 1, "{kind:?} {}", p.key),
                 Holds::Gradient(..) => assert!(p.default_gradient().is_some()),
+                Holds::Curve(_) => assert!(p.default_curve().is_some()),
             }
         }
     }
@@ -105,6 +107,7 @@ fn document() -> String {
                 ),
                 Holds::Choice(names) => (names[0].into(), names.join(", ")),
                 Holds::Gradient(from, to) => (format!("{from} to {to}"), "colours".into()),
+                Holds::Curve(preset) => (preset.name().into(), "a curve".into()),
             };
             writeln!(t, "| {} | {default} | {values} | {} |", p.label, p.about).unwrap();
         }

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use glam::Vec3;
-use vfx_model::{Effect, Gradient, Kind, Node, NodeId, Numbers};
+use vfx_model::{Curve, Effect, Gradient, Kind, Node, NodeId, Numbers};
 
 use crate::{Body, Bolt, Force, Strike};
 
@@ -66,8 +66,8 @@ pub struct Room {
     pub id: NodeId,
     /// The most that live at once, rounded up to a power of two.
     pub capacity: u32,
-    /// Its colours as linear light, from death to birth.
-    pub colors: Vec<[f32; 3]>,
+    /// Its colours as linear light and the share of its size, from death to birth.
+    pub colors: Vec<[f32; 4]>,
 }
 
 /// An effect that is ready to play.
@@ -98,10 +98,8 @@ impl Plan {
             return plan;
         }
         // Without a link that drives a number, all numbers stay as they are.
-        let changes = on(effect, Kind::Wave)
-            .chain(on(effect, Kind::Envelope))
-            .next()
-            .is_some();
+        let gives = [Kind::Wave, Kind::Envelope, Kind::Curve];
+        let changes = gives.iter().any(|k| on(effect, *k).next().is_some());
         let mut numbers = Numbers::at(effect, 0.);
         for step in 0..plan.steps.unwrap_or(AHEAD) {
             if changes {
@@ -121,7 +119,7 @@ impl Plan {
                 capacity: (window.most.min(u64::from(MOST_PARTICLES)) as u32)
                     .max(256)
                     .next_power_of_two(),
-                colors: colors(effect, node),
+                colors: colors(effect, node, "size_over_life"),
             })
             .collect();
         plan
@@ -276,13 +274,19 @@ pub fn whole(count: f32, step: u32) -> u32 {
     let share = step.wrapping_mul(0x9e37_79b9) as f32 / 4_294_967_296.;
     libm::floorf(count + share.min(0.999_999)).clamp(0., MOST_PARTICLES as f32) as u32
 }
-pub fn colors(effect: &Effect, node: &Node) -> Vec<[f32; 3]> {
+pub fn colors(effect: &Effect, node: &Node, size: &str) -> Vec<[f32; 4]> {
     let gradient: Option<Gradient> =
         linked(effect, node.id(), "color").find_map(|n| n.gradient("colors"));
-    let at = |i: u8| f32::from(i) / f32::from(COLORS - 1);
-    (0..COLORS)
-        .map(|i| gradient.as_ref().map_or([1.; 3], |g| g.at(at(i))))
-        .collect()
+    let (light, size) = (node.curve("light_over_life"), node.curve(size));
+    let colors = (0..COLORS).map(|i| {
+        // Colours go from death to birth, as hot is 1. Curves go as time does.
+        let left = f32::from(i) / f32::from(COLORS - 1);
+        let of = |c: &Option<Curve>| c.as_ref().map_or(1., |c| c.at(1. - left));
+        let [r, g, b] = gradient.as_ref().map_or([1.; 3], |g| g.at(left));
+        let light = of(&light);
+        [r * light, g * light, b * light, of(&size)]
+    });
+    colors.collect()
 }
 /// How long an effect lasts that begins with a burst, in seconds. Without one it never ends.
 fn length(effect: &Effect) -> Option<f32> {
@@ -291,8 +295,10 @@ fn length(effect: &Effect) -> Option<f32> {
         let numbers = keys.iter().filter_map(|key| numbers.get(n.id(), key));
         numbers.sum()
     };
+    let drawn = on(effect, Kind::Curve).filter(|n| n.choice("repeat") == Some("Once"));
     let burst = on(effect, Kind::Envelope)
         .map(|n| sum(n, &["start", "rise", "hold", "fall"]))
+        .chain(drawn.map(|n| sum(n, &["start", "duration"])))
         .reduce(f32::max)?;
     let life = on(effect, Kind::Particles)
         .chain(on(effect, Kind::Lightning))

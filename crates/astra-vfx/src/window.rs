@@ -1,42 +1,274 @@
-//! The window: the 3D view above the graph, and a line that says what is going on.
+//! The window: the 3D view above the timeline, the graph above the settings, the menus on
+//! top, and a line at the bottom.
 
+use crate::bars;
 use crate::document::{Document, Edit};
+use crate::files;
 use crate::graph::{self, GraphView};
-use crate::look::{self, Icon, IconText};
-use crate::settings::settings;
+use crate::library::library;
+use crate::look;
+use crate::parts::{button, changing};
+use crate::settings::{favorites, settings};
+use crate::timeline::timeline;
 use crate::view::view;
-use astra::canvas::Camera;
-use astra::layout::{Align, Axis, Extent, SizeHint};
-use astra::reactive::{memo, signal};
-use astra::render::Border;
+use astra::layout::{Align, Extent, SizeHint};
+use astra::reactive::{Signal, signal, untrack};
 use astra::ui::{
     ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget,
 };
-use astra::widgets::{Flex, Label, Splitter, TextCache, Tooltip};
-use astra::{Insets, Key, NamedKey, Point, PointerButton, Rect};
+use astra::widgets::{Dynamic, Flex, TextCache};
+use astra::{CursorIcon, Key, NamedKey, Point, PointerButton, Rect};
 
 /// Heights of the bar above a panel and of the line at the bottom.
 const BAR: f32 = 34.;
 const STATUS: f32 = 26.;
-/// Width of the tab with the name of the panel.
-const TAB: f32 = 142.;
-/// Width of the settings.
-const SETTINGS: f32 = 300.;
-/// Height of the 3D view at first.
-const VIEW: f32 = 400.;
+/// Width of the tab with the name of a panel, at least.
+const TAB: f32 = 126.;
+/// Between two panels, where they are made larger and smaller.
+const GAP: f32 = 4.;
+/// The least size of a panel.
+const LEAST: [f32; 2] = [260., BAR + 60.];
 
-/// The panels above the line at the bottom.
-struct Window {
-    document: Document,
+/// How the window is shared at first.
+const SHARES: [f32; 3] = [0.5, 0.7, 0.5];
+
+/// The four panels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    View,
+    Timeline,
+    Graph,
+    Details,
 }
-/// A panel with its name in a tab and buttons at the right.
+const PANES: [Pane; 4] = [Pane::View, Pane::Timeline, Pane::Graph, Pane::Details];
+/// The tabs of the last panel.
+pub const TABS: [&str; 3] = ["Settings", "Favorites", "Library"];
+pub const DETAILS: usize = 0;
+pub const LIBRARY: usize = 2;
+
+/// What the handles in the 3D view do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Move,
+    Turn,
+    Size,
+}
+
+/// How the window is arranged. It belongs to the person, not to the effect.
+#[derive(Clone, Copy)]
+pub struct Layout {
+    /// Shares of the left side, of the 3D view in it, and of the graph at the right.
+    shares: [Signal<f32>; 3],
+    /// The panel that fills the window.
+    pub full: Signal<Option<Pane>>,
+    pub timeline: Signal<bool>,
+    pub details: Signal<bool>,
+    /// Which tab of the last panel is shown.
+    pub tab: Signal<usize>,
+    pub tool: Signal<Tool>,
+    pub floor: Signal<bool>,
+    pub outlines: Signal<bool>,
+}
+impl Layout {
+    pub fn new() -> Self {
+        Self {
+            shares: SHARES.map(signal),
+            full: signal(None),
+            timeline: signal(true),
+            details: signal(true),
+            tab: signal(DETAILS),
+            tool: signal(Tool::Move),
+            floor: signal(true),
+            outlines: signal(true),
+        }
+    }
+    /// Everything where it was at first.
+    pub fn reset(self) {
+        for (share, at) in self.shares.into_iter().zip(SHARES) {
+            share.set(at);
+        }
+        self.full.set(None);
+        self.timeline.set(true);
+        self.details.set(true);
+        self.tab.set(DETAILS);
+    }
+    fn places(self, r: Rect) -> [Rect; 4] {
+        if let Some(full) = self.full.get() {
+            return PANES.map(|p| if p == full { r } else { Rect::ZERO });
+        }
+        let cut = |from: f32, to: f32, share: f32, least: f32| {
+            let least = least.min((to - from) / 2.);
+            (from + (to - from) * share)
+                .clamp(from + least, to - least)
+                .round()
+        };
+        let [x, left, right] = self.shares.map(|s| s.get());
+        let x = cut(r.x(), r.max.x, x, LEAST[0]);
+        let column = |low: f32, high: f32, share: f32, both: bool| {
+            if !both {
+                return [Rect::new(low, r.y(), high, r.max.y), Rect::ZERO];
+            }
+            let y = cut(r.y(), r.max.y, share, LEAST[1]);
+            [
+                Rect::new(low, r.y(), high, y - GAP / 2.),
+                Rect::new(low, y + GAP / 2., high, r.max.y),
+            ]
+        };
+        let [view, timeline] = column(r.x(), x - GAP / 2., left, self.timeline.get());
+        let [graph, details] = column(x + GAP / 2., r.max.x, right, self.details.get());
+        [view, timeline, graph, details]
+    }
+}
+
+/// The four panels, with gaps that can be dragged.
+struct Panes {
+    layout: Layout,
+    /// Which share is dragged.
+    held: Option<usize>,
+}
+impl Panes {
+    fn grip(&self, r: Rect, p: Point) -> Option<usize> {
+        let [view, timeline, graph, details] = untrack(|| self.layout.places(r));
+        if untrack(|| self.layout.full.get()).is_some() {
+            return None;
+        }
+        let x = view.max.x;
+        if (x..=graph.x()).contains(&p.x) {
+            Some(0)
+        } else if p.x < x {
+            (timeline != Rect::ZERO).then_some(1)
+        } else {
+            (details != Rect::ZERO).then_some(2)
+        }
+    }
+}
+impl Widget for Panes {
+    fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::new(Extent::expanding(0., 0.), Extent::expanding(0., 0.))
+    }
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        for (i, place) in self.layout.places(cx.rect()).into_iter().enumerate() {
+            cx.place_child(i, place);
+        }
+    }
+    fn paint(&mut self, _: &mut PaintCx<'_>) {}
+    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        let r = cx.rect();
+        // What the panels do not take comes here too, so the place has to be a gap.
+        let gap = |p: Point| {
+            let places = untrack(|| self.layout.places(r));
+            r.contains(p) && !places.iter().any(|place| place.contains(p))
+        };
+        let shape = |i: usize| {
+            if i == 0 {
+                CursorIcon::ResizeHorizontal
+            } else {
+                CursorIcon::ResizeVertical
+            }
+        };
+        match event {
+            Event::PointerDown {
+                position,
+                button: PointerButton::Primary,
+                ..
+            } if gap(*position) => self.held = self.grip(r, *position),
+            Event::PointerMove { position } => {
+                if let Some(i) = self.held {
+                    let share = if i == 0 {
+                        (position.x - r.x()) / r.width().max(1.)
+                    } else {
+                        (position.y - r.y()) / r.height().max(1.)
+                    };
+                    self.layout.shares[i].set_if_changed(share.clamp(0., 1.));
+                    cx.set_cursor(shape(i));
+                } else if gap(*position)
+                    && let Some(i) = self.grip(r, *position)
+                {
+                    cx.set_cursor(shape(i));
+                } else {
+                    return Propagation::Continue;
+                }
+            }
+            Event::PointerUp { .. } | Event::WindowFocusLost if self.held.is_some() => {
+                self.held = None;
+            }
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+}
+
+/// A panel with its name in a tab, or several of them, and buttons at the right.
 struct Panel {
-    name: &'static str,
-    title: TextCache,
+    layout: Layout,
+    pane: Pane,
+    names: &'static [&'static str],
+    tab: Signal<usize>,
+    titles: Vec<TextCache>,
 }
-fn panel(name: &'static str, body: impl Into<Element>, buttons: Element) -> Element {
-    let title = TextCache::default();
-    Element::new(Panel { name, title }).children([body.into().clip(true), buttons])
+impl Panel {
+    /// Where the tabs begin and end.
+    fn tabs(&self, r: Rect) -> Vec<Rect> {
+        let mut x = r.x();
+        let tabs = self.names.iter().enumerate().map(|(i, name)| {
+            let wide = look::panel_width(name);
+            let wide = match (i, self.names.len()) {
+                (_, 1) => TAB,
+                (0, _) => 38. + wide + 16.,
+                _ => wide + 32.,
+            };
+            let tab = Rect::from_xywh(x, r.y(), wide, BAR.min(r.height()));
+            x += wide;
+            tab
+        });
+        tabs.collect()
+    }
+    fn fill(&self) {
+        self.layout.full.update(|full| {
+            *full = if full.is_some() {
+                None
+            } else {
+                Some(self.pane)
+            }
+        });
+    }
+}
+fn panel(
+    document: Document,
+    pane: Pane,
+    names: &'static [&'static str],
+    tab: Signal<usize>,
+    body: impl Into<Element>,
+    buttons: Vec<Element>,
+) -> Element {
+    let layout = document.layout;
+    let size = move || {
+        let full = layout.full.get() == Some(pane);
+        (if full { look::SMALL } else { look::FULL }, false)
+    };
+    let fill = changing(
+        size,
+        "Fill the window  ·  double-click the tab",
+        move |_| {
+            let full = layout.full.get_untracked().is_some();
+            layout.full.set((!full).then_some(pane));
+        },
+    );
+    let buttons = Flex::row()
+        .spacing(4.)
+        .cross_align(Align::Center)
+        .with(buttons.into_iter().chain([fill]));
+    let titles = names.iter().map(|_| TextCache::default()).collect();
+    let panel = Panel {
+        layout,
+        pane,
+        names,
+        tab,
+        titles,
+    };
+    Element::new(panel)
+        .children([body.into().clip(true), buttons])
+        .clip(true)
 }
 impl Widget for Panel {
     fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
@@ -44,33 +276,73 @@ impl Widget for Panel {
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let r = cx.rect();
+        if r == Rect::ZERO {
+            cx.place_child(0, r);
+            cx.place_child(1, r);
+            return;
+        }
         let buttons = cx.child_hints()[1].preferred().width;
         let top = (r.y() + BAR).min(r.max.y);
         cx.place_child(0, Rect::new(r.x(), top, r.max.x, r.max.y));
-        let left = (r.max.x - buttons - 8.).max(r.x() + TAB);
+        let end = self.tabs(r).last().map_or(r.x(), |t| t.max.x);
+        let left = (r.max.x - buttons - 8.).max(end).min(r.max.x);
         cx.place_child(1, Rect::new(left, r.y(), r.max.x, top));
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let r = cx.rect();
+        if r == Rect::ZERO {
+            return;
+        }
         cx.list().fill_rect(r, look::BAR);
-        let tab = Rect::from_xywh(r.x(), r.y(), TAB, BAR);
-        cx.list().fill_rect(tab, look::CANVAS);
+        let (tabs, chosen) = (self.tabs(r), self.tab.get());
+        for (i, tab) in tabs.iter().enumerate() {
+            let on = i == chosen;
+            if on {
+                cx.list().fill_rect(*tab, look::CANVAS);
+            }
+            let ink = if on { look::TITLE } else { look::LABEL };
+            let title = self.titles[i].get(cx.fonts(), self.names[i], &look::panel());
+            let y = (tab.center().y - title.size().height / 2.).round();
+            let x = tab.x() + if i == 0 { 38. } else { 16. };
+            cx.list().text(Point::new(x, y), &title, ink);
+        }
         for i in 0..8_u8 {
             let (x, y) = (f32::from(i % 2) * 7., f32::from(i / 2) * 5.);
             let dot = Rect::from_xywh(r.x() + 8. + x, r.y() + 8. + y, 2.5, 2.5);
             cx.list().fill_rect(dot, look::WIRE);
         }
-        let title = self.title.get(cx.fonts(), self.name, &look::title(1.));
-        let y = (tab.center().y - title.size().height / 2.).round();
-        cx.list()
-            .text(Point::new(r.x() + 38., y), &title, look::TITLE);
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        let tabs = self.tabs(cx.rect());
+        match event {
+            Event::PointerDown {
+                position,
+                button: PointerButton::Primary,
+                clicks,
+            } => {
+                let Some(i) = tabs.iter().position(|t| t.contains(*position)) else {
+                    return Propagation::Continue;
+                };
+                self.tab.set_if_changed(i);
+                if *clicks == 2 {
+                    self.fill();
+                }
+                Propagation::Stop
+            }
+            _ => Propagation::Continue,
+        }
     }
     fn role(&self) -> Role {
         Role::Group
     }
     fn label(&self) -> Option<String> {
-        Some(self.name.into())
+        Some(self.names[self.tab.get_untracked().min(self.names.len() - 1)].into())
     }
+}
+
+/// Menus, panels, and the line at the bottom, with the keys that work everywhere.
+struct Window {
+    document: Document,
 }
 impl Widget for Window {
     fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
@@ -78,179 +350,203 @@ impl Widget for Window {
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let r = cx.rect();
-        let split = (r.max.y - STATUS).max(r.y());
-        let side = r.max.x - SETTINGS.min(r.width() * 0.4);
-        cx.place_child(0, Rect::new(r.x(), r.y(), side - 2., split));
-        cx.place_child(2, Rect::new(side, r.y(), r.max.x, split));
-        cx.place_child(1, Rect::new(r.x(), split, r.max.x, r.max.y));
+        let top = r.y() + cx.child_hints()[0].height.preferred;
+        let split = (r.max.y - STATUS).max(top);
+        cx.place_child(0, Rect::new(r.x(), r.y(), r.max.x, top));
+        cx.place_child(1, Rect::new(r.x(), top, r.max.x, split));
+        cx.place_child(2, Rect::new(r.x(), split, r.max.x, r.max.y));
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let r = cx.rect();
         cx.list().fill_rect(r, look::BAR);
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
-        let held = cx.modifiers();
+        let (held, document) = (cx.modifiers(), self.document);
         let Event::Key(k) = event else {
             return Propagation::Continue;
         };
         // From everywhere, as nothing below takes it but texts and the graph.
         if k.key.is(NamedKey::Space) && !held.command() {
             if k.pressed && !k.repeat {
-                self.document.player.toggle();
+                document.player.toggle();
             }
             return Propagation::Stop;
         }
         let Key::Character(key) = &k.key else {
             return Propagation::Continue;
         };
-        if !k.pressed || !held.command() {
+        if !k.pressed {
             return Propagation::Continue;
         }
-        match (key.to_lowercase().as_str(), held.shift) {
-            ("s", false) => self.document.save(),
-            ("z", false) => self.document.apply(Edit::Undo),
-            ("z", true) => self.document.apply(Edit::Redo),
+        let key = key.to_lowercase();
+        if !held.command() {
+            match key.as_str() {
+                "," => document.player.nudge(-1),
+                "." => document.player.nudge(1),
+                "l" => document.player.looping.update(|l| *l = !*l),
+                _ => return Propagation::Continue,
+            }
+            return Propagation::Stop;
+        }
+        match (key.as_str(), held.shift) {
+            ("n", false) => files::start(cx, document, bars::empty),
+            ("o", false) => files::open(cx, document),
+            ("s", false) => {
+                files::save(cx, document);
+            }
+            ("s", true) => {
+                files::save_as(cx, document);
+            }
+            ("z", false) => document.apply(Edit::Undo),
+            ("z", true) | ("y", false) => document.apply(Edit::Redo),
+            ("x", false) => cut(cx, document),
+            ("c", false) => copy(cx, document),
+            ("v", false) => paste(cx, document),
+            ("d", false) => document.duplicate(),
+            ("a", false) => document.select_all(),
+            ("l", false) => document.apply(Edit::Tidy(document.selection.get_untracked())),
             _ => return Propagation::Continue,
         }
         Propagation::Stop
     }
 }
 
-/// A button with an icon of the library, which can change.
-struct IconButton<F> {
-    icon: Box<dyn Fn() -> Icon>,
-    name: &'static str,
-    text: IconText,
-    act: F,
-}
-impl<F: FnMut(&mut EventCx<'_>) + 'static> Widget for IconButton<F> {
-    fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
-        SizeHint::new(Extent::fixed(26.), Extent::fixed(26.))
-    }
-    fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        let r = cx.rect();
-        let ink = if cx.is_hovered() {
-            look::TITLE
-        } else {
-            look::LABEL
-        };
-        if cx.is_pressed() {
-            cx.list().fill_rounded_rect(r, 5., look::CANVAS);
-        }
-        let icon = (self.icon)();
-        self.text.paint(cx, icon, r.center(), 18., ink);
-        if cx.shows_focus() {
-            let ring = Border::new(1.5, look::SELECTED);
-            cx.list().stroke_rounded_rect(r, 5., ring);
-        }
-    }
-    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
-        match event {
-            Event::PointerDown {
-                button: PointerButton::Primary,
-                ..
-            } => {}
-            Event::PointerUp {
-                button: PointerButton::Primary,
-                position,
-            } => {
-                if cx.is_pressed() && cx.rect().contains(*position) {
-                    (self.act)(cx);
-                }
-            }
-            // Not Space, which plays and pauses everywhere.
-            Event::Key(k) if k.pressed && !k.repeat && k.key.is(NamedKey::Enter) => {
-                (self.act)(cx);
-            }
-            _ => return Propagation::Continue,
-        }
-        Propagation::Stop
-    }
-    fn accepts_focus(&self) -> bool {
-        true
-    }
-    fn role(&self) -> Role {
-        Role::Button
-    }
-    fn label(&self) -> Option<String> {
-        Some(self.name.into())
+pub fn copy(cx: &mut EventCx<'_>, document: Document) {
+    if let Some(text) = untrack(|| document.copied()) {
+        cx.set_clipboard_text(&text);
     }
 }
-
-pub fn button(
-    icon: Icon,
-    name: &'static str,
-    act: impl FnMut(&mut EventCx<'_>) + 'static,
-) -> Element {
-    changing(move || icon, name, act)
+pub fn cut(cx: &mut EventCx<'_>, document: Document) {
+    copy(cx, document);
+    document.apply(Edit::Delete(document.selection.get_untracked()));
 }
-fn changing(
-    icon: impl Fn() -> Icon + 'static,
-    name: &'static str,
-    act: impl FnMut(&mut EventCx<'_>) + 'static,
-) -> Element {
-    Tooltip::new(name).with(IconButton {
-        icon: Box::new(icon),
-        name,
-        text: IconText::default(),
-        act,
-    })
-}
-
-fn buttons(document: Document) -> Element {
-    let center = move || {
-        let view = document.view.get_untracked();
-        view.map_or(Point::ZERO, |(_, camera)| camera.center)
+/// Pastes where the pointer is in the graph, or into the middle of it.
+pub fn paste(cx: &mut EventCx<'_>, document: Document) {
+    let Some(text) = cx.clipboard_text() else {
+        return;
     };
-    let row = [
+    let pointer = cx.pointer();
+    let view = document.view.get_untracked();
+    let at = view.map(|(area, camera)| {
+        let over = pointer.filter(|p| area.contains(*p));
+        over.map_or(camera.center, |p| camera.world(area, p))
+    });
+    document.paste(&text, at);
+}
+
+fn graph_buttons(document: Document) -> Vec<Element> {
+    vec![
         button(look::SEARCH, "Find a node to add  ·  Tab", move |cx| {
-            graph::add(cx, document, center(), None);
+            graph::add(cx, document, document.center(), None);
+        }),
+        button(
+            look::NOTE,
+            "Put a note around the selection  ·  C",
+            move |_| {
+                let selection = document.selection.get_untracked();
+                document.apply(Edit::Note(selection, document.center()));
+            },
+        ),
+        button(look::TIDY, "Tidy up", move |_| {
+            document.apply(Edit::Tidy(document.selection.get_untracked()));
         }),
         button(look::FOCUS, "Show what is selected", move |_| {
-            document.focus()
-        }),
-        button(look::FULL, "Full size", move |_| {
-            document.camera.set(Some(Camera::new(center(), 1.)));
+            document.focus();
         }),
         button(look::FIT, "Show the whole graph  ·  F", move |_| {
             document.camera.set(None);
         }),
-    ];
-    Flex::row().spacing(4.).cross_align(Align::Center).with(row)
+    ]
 }
 
 pub fn root(document: Document) -> Element {
-    let status = Flex::row()
-        .padding(Insets::symmetric(10., 0.))
-        .cross_align(Align::Center)
-        .with([Label::new(memo(move || document.status())).into()]);
-    let player = document.player;
-    let play = move || {
-        if player.playing.get() {
-            look::PAUSE
-        } else {
-            look::PLAY
-        }
-    };
-    let controls = [
-        button(look::RESTART, "From the beginning", move |_| {
-            player.restart()
-        }),
-        changing(play, "Play or pause  ·  Space", move |_| player.toggle()),
-        button(look::FIT, "Show the whole effect  ·  F", move |_| {
-            document.see_all();
-        }),
-    ];
-    let controls = Flex::row()
-        .spacing(4.)
-        .cross_align(Align::Center)
-        .with(controls);
-    let stage = panel("3D View", view(document), controls);
+    let only = || signal(0);
+    let layout = document.layout;
+    let see = button(look::FIT, "Show the whole effect  ·  F", move |_| {
+        document.see_all();
+    });
+    let view = panel(
+        document,
+        Pane::View,
+        &["3D View"],
+        only(),
+        view(document),
+        vec![see],
+    );
+    let timeline = panel(
+        document,
+        Pane::Timeline,
+        &["Timeline"],
+        only(),
+        timeline(document),
+        vec![],
+    );
     let graph = Element::new(GraphView::new(document));
-    let graph = panel("Node Graph", graph, buttons(document));
-    let settings = panel("Settings", settings(document), Flex::row().with([]));
-    let panels = Splitter::new(Axis::Vertical, signal(VIEW))
-        .minimum(BAR + 60., BAR + 120.)
-        .with(stage, graph);
-    Element::new(Window { document }).children([panels, status, settings])
+    let buttons = graph_buttons(document);
+    let graph = panel(
+        document,
+        Pane::Graph,
+        &["Node Graph"],
+        only(),
+        graph,
+        buttons,
+    );
+    let body = Dynamic::new(
+        move || layout.tab.get(),
+        move |tab| match *tab {
+            DETAILS => settings(document),
+            LIBRARY => library(document),
+            _ => favorites(document),
+        },
+    );
+    let details = panel(document, Pane::Details, &TABS, layout.tab, body, vec![]);
+    let panes = Panes { layout, held: None };
+    let panes = Element::new(panes).children([view, timeline, graph, details]);
+    Element::new(Window { document }).children([
+        bars::title_bar(document),
+        panes,
+        bars::status(document),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::{fonts, theme};
+    use astra::Size;
+    use astra::ui::{InputEvent, Ui};
+    use std::time::Duration;
+
+    #[test]
+    fn panels_are_resized_hidden_and_fill_the_window() {
+        let document = Document::new(bars::empty(), None);
+        let layout = document.layout;
+        let r = Rect::from_xywh(0., 0., 1000., 800.);
+        let [view, timeline, graph, details] = layout.places(r);
+        assert!(view.max.x < graph.x() && timeline.y() > view.max.y && details.y() > graph.max.y);
+        layout.timeline.set(false);
+        assert_eq!(layout.places(r)[0].max.y, 800.);
+        layout.full.set(Some(Pane::Graph));
+        assert_eq!(layout.places(r)[2], r);
+        layout.reset();
+        assert_eq!(layout.places(r)[2], graph);
+
+        let mut ui = Ui::with_theme(fonts(), theme(), root(document));
+        ui.set_size(Size::new(1000., 800.));
+        ui.frame(Duration::ZERO);
+        let button = PointerButton::Primary;
+        let x = 500.;
+        for (x, pressed) in [(x, true), (x - 200., false)] {
+            ui.handle_input(InputEvent::PointerMove(Point::new(x, 300.)));
+            ui.handle_input(InputEvent::PointerButton { button, pressed });
+        }
+        assert!((layout.shares[0].get() - 0.3).abs() < 0.01);
+        // It never gets too small to be used, not even in a tiny window.
+        layout.shares[0].set(0.);
+        assert!(layout.places(r)[0].width() > 250.);
+        for size in [0., 10., 100.] {
+            let tiny = Rect::from_xywh(0., 0., size, size);
+            assert!(layout.places(tiny).iter().all(|p| p.width() >= -GAP));
+        }
+    }
 }

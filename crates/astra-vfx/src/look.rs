@@ -51,6 +51,8 @@ pub mod card {
     /// From the side to the title, and what is kept free after it.
     pub const NAME: f32 = 35.;
     pub const REST: f32 = 44.;
+    /// The height of the title of a note.
+    pub const BAR: f32 = 34.;
 }
 
 /// Bundled, so that the window looks the same on every machine.
@@ -81,9 +83,16 @@ pub fn fonts() -> FontSystem {
     fonts.register_font(PHOSPHOR.to_vec());
     fonts
 }
-/// The style of titles, of panels as well as of cards, at a zoom.
+/// The style of names of panels.
+pub fn panel() -> TextStyle {
+    text(1.).with_size(PANEL)
+}
+/// Its size, and that of titles of cards.
+pub const PANEL: f32 = 12.;
+const CARD_TITLE: f32 = 14.;
+/// The style of titles of cards, at a zoom.
 pub fn title(zoom: f32) -> TextStyle {
-    text(zoom).with_size(14. * zoom)
+    text(zoom).with_size(CARD_TITLE * zoom)
 }
 /// The style of names of pins, at a zoom.
 pub fn text(zoom: f32) -> TextStyle {
@@ -187,7 +196,9 @@ pub const fn icon(kind: Kind) -> (Icon, Color) {
         Kind::Gas => (duotone("\u{e242}", "\u{e243}"), 0xFF9A3D),   // fire
         Kind::Particles => (duotone("\u{e6a2}", "\u{e6a3}"), 0xFFB43D), // sparkle
         Kind::Lightning => (duotone("\u{e2de}", "\u{e2df}"), 0xF2E34B), // lightning
+        Kind::Note => (duotone("\u{e348}", "\u{e349}"), 0x9DB4C4),  // note
         Kind::Gradient => (duotone("\u{e6c8}", "\u{e6c9}"), 0xE07BE6), // palette
+        Kind::Curve => (duotone("\u{e156}", "\u{e157}"), VIOLET),   // chart-line-up
         Kind::Wave => (duotone("\u{ea9a}", "\u{ea9b}"), VIOLET),    // wave-sine
         Kind::Envelope => (duotone("\u{eb00}", "\u{eb01}"), VIOLET), // bezier-curve
         Kind::Light => (duotone("\u{e472}", "\u{e473}"), 0xFFE08A), // sun
@@ -202,11 +213,32 @@ pub const POWER: Icon = outline("\u{e3db}");
 pub const PLAY: Icon = outline("\u{e3d1}");
 pub const PAUSE: Icon = outline("\u{e39f}");
 pub const RESET: Icon = outline("\u{e039}");
-pub const RESTART: Icon = outline("\u{e5a5}");
 pub const SEARCH: Icon = outline("\u{e30d}");
 pub const FOCUS: Icon = outline("\u{e1d7}");
 pub const FULL: Icon = outline("\u{ed6f}");
 pub const FIT: Icon = outline("\u{e1d1}");
+pub const FLIP: Icon = outline("\u{ed6b}");
+pub const FLOP: Icon = outline("\u{ed6d}");
+pub const SMALL: Icon = outline("\u{e1cf}");
+pub const STAR: Icon = outline("\u{e46b}");
+pub const STAR_ON: Icon = duotone("\u{e46a}", "\u{e46b}");
+pub const DICE: Icon = outline("\u{e1ef}");
+pub const TIDY: Icon = outline("\u{e67d}");
+pub const NOTE: Icon = outline("\u{e349}");
+pub const START: Icon = outline("\u{e5a5}");
+pub const END: Icon = outline("\u{e5a7}");
+pub const BACK: Icon = outline("\u{e139}");
+pub const NEXT: Icon = outline("\u{e13b}");
+pub const LOOP: Icon = outline("\u{e3f9}");
+pub const MOVE: Icon = outline("\u{e0a5}");
+pub const TURN: Icon = outline("\u{e037}");
+pub const SIZE: Icon = outline("\u{e6cf}");
+pub const LOGO: Icon = duotone("\u{e6a2}", "\u{e6a3}");
+
+/// The width of the name of a panel. Texts grow evenly with their size.
+pub fn panel_width(name: &str) -> f32 {
+    measure(name, true).width * PANEL / CARD_TITLE
+}
 
 #[cfg(test)]
 mod tests {

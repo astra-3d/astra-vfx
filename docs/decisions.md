@@ -34,3 +34,9 @@
 | 2026-12-23 | Lightning is a formula: every point of a bolt, its forks and twigs is computed alone, from a random number. | Reed and Wyvill (1994) grow branches one after the other, and dielectric breakdown (1984) solves a field for every bit of growth. We take from them how it looks: forks at small angles, a dim leader before the flash. The formula has no order, so all pieces are made at once, and any moment can be shown without those before it. |
 | 2026-12-23 | Pieces of glowing lines fade in at one end just as the next one fades out there. | They are added up, and otherwise every joint would be a bright knot. |
 | 2026-12-23 | The camera moves only by hand, or when asked to show everything. | It followed the size of the effect, so turning a node off made the view jump. |
+| 2026-12-23 | The window is arranged as in LiquiGen: view and timeline at the left, graph and settings at the right. Names of panels have 12 px, titles of cards 14. | The owner's choice. |
+| 2026-12-23 | A curve is a cubic with a value and two slopes at each point, cut off at 0 and 1. | It has exactly one value everywhere, however it is drawn. A free Bézier curve can turn back and would have to be solved for each place. |
+| 2026-12-23 | Curves over a life are written into the 64 colours that a solver gives, with the size as the fourth number. | Drawing already reads one of them for each particle, so they cost nothing more. |
+| 2026-12-23 | A note is a kind of node without pins. | Selecting, moving, copying, undoing and saving work without code of their own. |
+| 2026-12-23 | What is not saved is written to a folder of the program after 0.7 s without changes, one place for each open window. | Astra closes a window without asking the program, and crashes do not ask either. |
+| 2026-12-23 | The clipboard has nodes as the text of a file. | It works between windows, and is checked like a file. |

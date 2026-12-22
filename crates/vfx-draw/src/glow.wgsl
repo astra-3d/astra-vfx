@@ -63,8 +63,10 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     let scale = look.up.w / look.position.w;
     let p = head.xy / head.z * scale;
     let q = tail.xy / tail.z * scale;
+    let left = 1. - max(s.age, 0.) / s.life;
+    let color = look.colors[u32(clamp(left, 0., 1.) * 63. + 0.5)];
     // What is smaller than a pixel gets darker instead, or it would flicker.
-    let real = look.size * 0.5 / head.z * scale;
+    let real = look.size * color.a * 0.5 / head.z * scale;
     let radius = max(real, 0.75);
     let share = real / radius;
     let back = p - q;
@@ -75,10 +77,8 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     // Light has faded away at two radii.
     let spot = vec2(select(2., -long - 2., i >= 2u), f32(i & 1u) * 4. - 2.);
     let at = p + (along * spot.x + across * spot.y) * radius;
-    let left = 1. - max(s.age, 0.) / s.life;
-    let color = look.colors[u32(clamp(left, 0., 1.) * 63. + 0.5)].rgb;
     // The last ones do not vanish at once.
-    let light = color * share * share * min(left * 8., 1.) * 9. / (1. + long * 0.12);
+    let light = color.rgb * share * share * min(left * 8., 1.) * 9. / (1. + long * 0.12);
     let wide = vec2(look.position.w / look.right.w, 1.);
     return Streak(vec4(at * wide / look.up.w, 0., 1.), light, spot, long);
 }
@@ -115,7 +115,9 @@ fn line_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
     let scale = look.up.w / look.position.w;
     let p = a.xy / a.z * scale;
     let q = b.xy / b.z * scale;
-    let real = l.width / (a.z + b.z) * scale;
+    let glow = unpack2x16float(l.glow);
+    let color = look.colors[u32(clamp(glow.x, 0., 1.) * 63. + 0.5)];
+    let real = l.width * color.a / (a.z + b.z) * scale;
     let radius = max(real, 0.75);
     let back = p - q;
     let far = length(back);
@@ -124,10 +126,8 @@ fn line_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
     let long = far / radius;
     let spot = vec2(select(2., -long - 2., i >= 2u), f32(i & 1u) * 4. - 2.);
     let at = p + (along * spot.x + across * spot.y) * radius;
-    let glow = unpack2x16float(l.glow);
-    let color = look.colors[u32(clamp(glow.x, 0., 1.) * 63. + 0.5)].rgb;
     let wide = vec2(look.position.w / look.right.w, 1.);
-    return Streak(vec4(at * wide / look.up.w, 0., 1.), color * glow.y * real / radius * 24., spot, long);
+    return Streak(vec4(at * wide / look.up.w, 0., 1.), color.rgb * glow.y * real / radius * 24., spot, long);
 }
 // Each end fades in just as the next piece fades out there. So pieces add up to one even line,
 // without knots where they meet.
