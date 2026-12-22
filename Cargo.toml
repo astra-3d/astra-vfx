@@ -19,6 +19,8 @@ missing_docs = "warn"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
+vfx-draw = { path = "crates/vfx-draw" }
+vfx-gpu = { path = "crates/vfx-gpu" }
 vfx-model = { path = "crates/vfx-model" }
 # Numbers over time have to be the same on every system, and the sine of the standard library
 # is not.

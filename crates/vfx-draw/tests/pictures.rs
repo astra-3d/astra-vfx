@@ -1,0 +1,94 @@
+//! Draws small pictures and looks at their pixels.
+use vfx_draw::{Eye, Line, Stage, Target, Vec3};
+use vfx_gpu::Gpu;
+
+/// A multiple of 64, so rows have no gaps when they are copied.
+const SIDE: u32 = 128;
+
+fn picture(eye: Eye, lines: &[Line]) -> Vec<[u8; 4]> {
+    let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let size = wgpu::Extent3d {
+        width: SIDE,
+        height: SIDE,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    let target = Target {
+        view: &texture.create_view(&Default::default()),
+        size: [SIDE; 2],
+    };
+    let colors = [[0., 0., 1.], [1.; 3]];
+    let mut stage = Stage::new(&gpu.device, format);
+    stage.draw(&gpu.queue, &mut encoder, &target, eye, colors, lines);
+    let pixels = gpu.buffer("pixels", SIDE * SIDE, wgpu::BufferUsages::empty());
+    let copy = wgpu::TexelCopyBufferInfo {
+        buffer: &pixels,
+        layout: wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(SIDE * 4),
+            rows_per_image: None,
+        },
+    };
+    encoder.copy_texture_to_buffer(texture.as_image_copy(), copy, size);
+    gpu.queue.submit([encoder.finish()]);
+    let pixels = gpu.read(&pixels).unwrap();
+    pixels.into_iter().map(u32::to_le_bytes).collect()
+}
+
+#[test]
+fn lines_are_where_the_eye_says() {
+    let eye = Eye::framing([Vec3::splat(4.), Vec3::splat(6.)]);
+    let ends = [Vec3::new(4., 5., 5.), Vec3::new(6., 5.5, 5.)];
+    // The second one starts far behind the eye.
+    let behind = eye.position() - eye.axes()[2] * 50. + Vec3::Y;
+    let [red, green] = [[255, 0, 0, 255], [0, 255, 0, 255]];
+    let through = [behind, eye.target];
+    let lines = [
+        Line { ends, color: red },
+        Line {
+            ends: through,
+            color: green,
+        },
+    ];
+    let pixels = picture(eye, &lines);
+    let at = |p: Vec3| {
+        let [x, y] = eye.project(p, 1.).unwrap().map(|v| f64::from(v) * 64.);
+        pixels[(64. - y) as usize * SIDE as usize + (64. + x) as usize]
+    };
+    for share in [0.1, 0.3, 0.8] {
+        let [r, g, _, a] = at(ends[0].lerp(ends[1], share));
+        assert!(r > 120 && g < 200 && a == 255, "{share}: {r} {g} {a}");
+    }
+    let green = pixels.iter().filter(|p| p[1] > 200 && p[0] < 50).count();
+    assert!(
+        green > 20,
+        "a line through the eye is cut, not lost: {green}"
+    );
+}
+
+#[test]
+fn the_floor_ends_at_the_horizon() {
+    let eye = Eye {
+        yaw: 0.3,
+        pitch: 0.1,
+        distance: 5.,
+        target: Vec3::Y,
+    };
+    let pixels = picture(eye, &[]);
+    let (above, below) = pixels.split_at(pixels.len() * 30 / 100);
+    assert!(above.iter().all(|p| *p == [0, 0, 255, 255]));
+    let grid = below.iter().filter(|p| p[0] > 60).count();
+    assert!(grid > 200 && grid < below.len() / 2, "{grid}");
+}

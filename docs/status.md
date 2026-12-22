@@ -6,16 +6,17 @@ As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is don
 
 - **The document** (`vfx-model`). Seventeen kinds of nodes with their pins and settings, listed in [nodes.md](nodes.md); links that are checked, without circles; gradients; waves and envelopes that drive any number; files that are checked when they are read; three examples.
 - **The window** (`astra-vfx`). Shows and edits the graph: add, connect, move, turn off, delete, undo; saves to the file that was opened.
+- **The 3D view**, above the graph: a floor and the outlines of all *Shape* nodes that are on, the selected ones in another colour. Drag to turn, with Shift or another button to move, scroll to zoom, F or a double-click to see everything. A number that a link drives is shown as it was typed.
 - **Counting, sorting and timing on the graphics card** (`vfx-gpu`), for up to 33 million elements, with the number of elements read on the card itself. No solver uses it yet.
 - **Without a window**: writing examples to files, and pictures of the window.
 
 ## Not there yet
 
-- Of step 2: the block map, memory pools and the 3D view. Times cannot be measured inside the window, as Astra does not ask for that feature.
+- Of step 2: the block map and memory pools. Times cannot be measured inside the window, as Astra does not ask for that feature.
 - **No effect is simulated or drawn.** Of the nodes, only *Wave*, *Envelope* and *Gradient* compute something, and nothing shows it. The settings of the others are a first draft: what a solver really needs shows when it is built, and until the first release files may break.
 - Settings cannot be changed in the window; the panel for them comes with step 3. In a file they can.
 - Opening and saving under another name in the window; copying nodes; names of nodes; notes and groups.
-- The dots beside "Node Graph" are only drawn. There are no other panels to move yet.
+- The dots beside "Node Graph" are only drawn. Panels cannot be moved yet, only the border between them.
 
 ## Measured
 

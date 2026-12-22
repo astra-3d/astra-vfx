@@ -21,3 +21,5 @@
 | 2026-12-23 | A wire with a number can be dropped on a card, which asks what it should drive. | A pin for every number would make cards long. The pin appears once something is linked. |
 | 2026-12-23 | Sorting by four bits a round, in groups of 1,024 keys that are ordered inside the group first. Running sums inside a group go over 16 rows of 16. | Radix sorting with counters and running sums is long known. The row sums and how groups are ordered are our own; they need three barriers, where a tree needs sixteen. Faster known sorts let groups wait for each other, which not every graphics card allows, Apple's among them. |
 | 2026-12-23 | `vfx-gpu` uses `wgpu` directly, with `bytemuck` and `pollster`. | It must work without the window, and has to be the same `wgpu` as in Astra to share its device. |
+| 2026-12-23 | `vfx-draw` uses `glam` for points and turns, as Astra Tree does. | Small, without `unsafe` of ours, and known here. |
+| 2026-12-23 | The floor is computed for each pixel; lines are smoothed in their shader. | No mesh for the floor, it has no end, and nothing needs several samples for each pixel. |

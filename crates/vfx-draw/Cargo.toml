@@ -1,0 +1,21 @@
+[package]
+name = "vfx-draw"
+description = "Draws the effects of Astra VFX, for the window and for pictures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.33", default-features = false, features = ["libm"] }
+vfx-model.workspace = true
+wgpu = "31.0.1"
+
+[dev-dependencies]
+vfx-gpu.workspace = true
+
+[lints]
+workspace = true

@@ -2,9 +2,9 @@
 
 An open-source tool for visual effects, for games and film: liquids, smoke, fire, lightning, particles and spells, in one graph.
 
-**It is at its beginning.** The architecture, the document and the node graph stand; **nothing is simulated yet**. [docs/status.md](docs/status.md) says exactly what works.
+**It is at its beginning.** The architecture, the document, the node graph and an empty 3D view stand; **nothing is simulated yet**. [docs/status.md](docs/status.md) says exactly what works.
 
-![The node graph with a fireball: fire, sparks and a light from one burst](docs/images/node-graph.png)
+![The 3D view and the node graph with a fireball: fire, sparks and a light from one burst](docs/images/node-graph.png)
 
 ## The idea
 
@@ -27,13 +27,14 @@ cargo run --release -- --example Fireball --write my.avfx
 cargo run --release -- my.avfx
 ```
 
-| In the graph | Input |
+| In the window | Input |
 |---|---|
 | Add a node | Double-click free space, or Tab |
 | Connect | Drag from a dot to another, or into free space for a new node |
 | Drive a number | Drag a *Number* onto a card |
 | Remove a wire | Right-click it |
-| Move around, zoom | Middle button or Space and drag, scroll |
+| Move around in the graph, zoom | Middle button or Space and drag, scroll |
+| Turn, move, zoom the 3D view | Drag, Shift and drag, scroll |
 | Undo, redo, save | Ctrl or Cmd with Z, Shift+Z, S |
 
 ## Read on

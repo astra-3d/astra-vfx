@@ -12,6 +12,7 @@ mod board;
 mod document;
 mod graph;
 mod look;
+mod view;
 mod window;
 
 use astra::Size;

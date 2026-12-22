@@ -1,41 +1,51 @@
-//! The window: the graph with its bar, and a line that says what is going on.
+//! The window: the 3D view above the graph, and a line that says what is going on.
 
 use crate::document::{Document, Edit};
 use crate::graph::{self, GraphView};
 use crate::look::{self, Icon, IconText};
+use crate::view::view;
 use astra::canvas::Camera;
-use astra::layout::{Align, Extent, SizeHint};
-use astra::reactive::memo;
+use astra::layout::{Align, Axis, Extent, SizeHint};
+use astra::reactive::{memo, signal};
 use astra::render::Border;
 use astra::ui::{
     ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget,
 };
-use astra::widgets::{Flex, Label, TextCache, Tooltip};
+use astra::widgets::{Flex, Label, Splitter, TextCache, Tooltip};
 use astra::{Insets, Key, NamedKey, Point, PointerButton, Rect};
 
-/// Heights of the bar above the graph and of the line at the bottom.
+/// Heights of the bar above a panel and of the line at the bottom.
 const BAR: f32 = 34.;
 const STATUS: f32 = 26.;
 /// Width of the tab with the name of the panel.
 const TAB: f32 = 142.;
+/// Height of the 3D view at first.
+const VIEW: f32 = 340.;
 
+/// The panels above the line at the bottom.
 struct Window {
     document: Document,
+}
+/// A panel with its name in a tab and buttons at the right.
+struct Panel {
+    name: &'static str,
     title: TextCache,
 }
-impl Widget for Window {
+fn panel(name: &'static str, body: impl Into<Element>, buttons: Element) -> Element {
+    let title = TextCache::default();
+    Element::new(Panel { name, title }).children([body.into().clip(true), buttons])
+}
+impl Widget for Panel {
     fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
         SizeHint::new(Extent::expanding(0., 0.), Extent::expanding(0., 0.))
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let r = cx.rect();
         let buttons = cx.child_hints()[1].preferred().width;
-        let top = r.y() + BAR;
-        let split = (r.max.y - STATUS).max(top);
-        cx.place_child(0, Rect::new(r.x(), top, r.max.x, split));
+        let top = (r.y() + BAR).min(r.max.y);
+        cx.place_child(0, Rect::new(r.x(), top, r.max.x, r.max.y));
         let left = (r.max.x - buttons - 8.).max(r.x() + TAB);
         cx.place_child(1, Rect::new(left, r.y(), r.max.x, top));
-        cx.place_child(2, Rect::new(r.x(), split, r.max.x, r.max.y));
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let r = cx.rect();
@@ -47,10 +57,31 @@ impl Widget for Window {
             let dot = Rect::from_xywh(r.x() + 8. + x, r.y() + 8. + y, 2.5, 2.5);
             cx.list().fill_rect(dot, look::WIRE);
         }
-        let title = self.title.get(cx.fonts(), "Node Graph", &look::text(1.12));
+        let title = self.title.get(cx.fonts(), self.name, &look::text(1.12));
         let y = (tab.center().y - title.size().height / 2.).round();
         cx.list()
             .text(Point::new(r.x() + 38., y), &title, look::TITLE);
+    }
+    fn role(&self) -> Role {
+        Role::Group
+    }
+    fn label(&self) -> Option<String> {
+        Some(self.name.into())
+    }
+}
+impl Widget for Window {
+    fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::new(Extent::expanding(0., 0.), Extent::expanding(0., 0.))
+    }
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        let r = cx.rect();
+        let split = (r.max.y - STATUS).max(r.y());
+        cx.place_child(0, Rect::new(r.x(), r.y(), r.max.x, split));
+        cx.place_child(1, Rect::new(r.x(), split, r.max.x, r.max.y));
+    }
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        let r = cx.rect();
+        cx.list().fill_rect(r, look::BAR);
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
         let held = cx.modifiers();
@@ -172,13 +203,14 @@ pub fn root(document: Document) -> Element {
         .padding(Insets::symmetric(10., 0.))
         .cross_align(Align::Center)
         .with([Label::new(memo(move || document.status())).into()]);
-    let window = Window {
-        document,
-        title: TextCache::default(),
-    };
-    Element::new(window).children([
-        Element::new(GraphView::new(document)).clip(true),
-        buttons(document),
-        status,
-    ])
+    let see_all = button(look::FIT, "Show the whole effect  ·  F", move |_| {
+        document.eye.set(None);
+    });
+    let stage = panel("3D View", view(document), see_all);
+    let graph = Element::new(GraphView::new(document));
+    let graph = panel("Node Graph", graph, buttons(document));
+    let panels = Splitter::new(Axis::Vertical, signal(VIEW))
+        .minimum(BAR + 60., BAR + 120.)
+        .with(stage, graph);
+    Element::new(Window { document }).children([panels, status])
 }

@@ -6,6 +6,7 @@ use astra::reactive::{Signal, batch, signal};
 use astra::{Point, Rect, Vec2};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use vfx_draw::Eye;
 use vfx_model::{Effect, EffectError, Kind, Link, NodeId};
 
 /// Steps that can be undone.
@@ -51,6 +52,8 @@ pub struct Document {
     /// The area of the graph in the window, and what it shows now.
     pub view: Signal<Option<(Rect, Camera)>>,
     pub selection: Signal<Selection>,
+    /// Where the 3D view looks from. None sees everything.
+    pub eye: Signal<Option<Eye>>,
     history: Signal<History>,
     saved: Signal<Rc<Effect>>,
     file: Signal<Option<PathBuf>>,
@@ -68,10 +71,14 @@ impl Document {
             effect: signal(effect),
             camera: signal(None),
             selection: signal(Selection::new()),
+            eye: signal(None),
             history: signal(History::default()),
             file: signal(file),
             note: signal(None),
         }
+    }
+    pub fn effect(self) -> Rc<Effect> {
+        self.effect.get()
     }
     /// What the line at the bottom says.
     pub fn status(self) -> String {

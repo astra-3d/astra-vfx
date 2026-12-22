@@ -357,6 +357,7 @@ version = "0.0.0"
 dependencies = [
  "astra",
  "png",
+ "vfx-draw",
  "vfx-model",
 ]
 
@@ -1121,6 +1122,15 @@ dependencies = [
  "khronos_api",
  "log",
  "xml-rs",
+]
+
+[[package]]
+name = "glam"
+version = "0.33.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -3082,6 +3092,17 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vfx-draw"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "vfx-gpu",
+ "vfx-model",
+ "wgpu",
+]
 
 [[package]]
 name = "vfx-gpu"

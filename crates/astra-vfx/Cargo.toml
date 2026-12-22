@@ -15,4 +15,5 @@ workspace = true
 # Follows the main branch; Cargo.lock holds the exact commit. `cargo update -p astra` moves it.
 astra = { git = "https://github.com/astra-3d/astra-gui", features = ["full"] }
 png = "0.18.1"
+vfx-draw.workspace = true
 vfx-model.workspace = true
