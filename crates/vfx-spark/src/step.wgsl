@@ -29,16 +29,6 @@ struct Source {
     skin: u32,
     speed: f32,
 }
-struct Force {
-    a: vec3<f32>,
-    strength: f32,
-    b: vec3<f32>,
-    reach: f32,
-    kind: u32,
-    body: u32,
-    bodies: u32,
-    seed: u32,
-}
 @group(0) @binding(0) var<uniform> step_: Step;
 @group(0) @binding(1) var<storage, read_write> sparks: array<Spark>;
 // Colliders first.
@@ -75,52 +65,6 @@ fn start(@builtin(global_invocation_id) id: vec3<u32>) {
     sparks[number & step_.mask] = Spark(place, -early, speed, life);
 }
 
-// Swirls out of waves whose push is across their direction, which neither gather nor
-// scatter. Each size bends the next smaller one, so the waves do not show.
-fn swirls(at: vec3<f32>, f: Force) -> vec3<f32> {
-    var ways = array(
-        vec3(0.82, 0.31, -0.48), vec3(-0.36, 0.77, 0.53), vec3(0.45, -0.52, 0.73),
-        vec3(-0.71, -0.28, 0.65), vec3(0.19, 0.93, -0.32), vec3(0.66, -0.67, -0.34),
-        vec3(0.29, 0.41, 0.87), vec3(-0.91, 0.38, -0.15), vec3(0.08, -0.79, 0.61),
-    );
-    let shift = vec3(f32(f.seed & 255u), f32((f.seed >> 8u) & 255u), f32(f.seed >> 16u)) * 7.31;
-    var p = at * (3.1415927 / f.reach) + shift;
-    var sum = vec3(0.);
-    var size = 1.;
-    for (var i = 0u; i < 9u; i++) {
-        let way = ways[i];
-        let across = normalize(cross(way, ways[(i + 4u) % 9u]));
-        let phase = dot(p, way) / size + f.a.x * step_.time * (4. + f32(i)) + f32(i) * 2.4;
-        sum += across * cos(phase) * size;
-        if i % 3u == 2u {
-            p += sum.zxy * size * 0.7;
-            size *= 0.5;
-        }
-    }
-    return sum * 0.7;
-}
-
-fn push(f: Force, p: vec3<f32>) -> vec3<f32> {
-    let to = f.a - p;
-    let half_at = f.reach * f.reach;
-    switch f.kind {
-        case 0u: {
-            return f.a;
-        }
-        case 1u: {
-            return to * f.strength * half_at / ((half_at + dot(to, to)) * (length(to) + 1e-3));
-        }
-        case 2u: {
-            let around = cross(to, f.b);
-            let far = length(around);
-            return around * f.strength * half_at / ((half_at + far * far) * (far + 1e-3));
-        }
-        default: {
-            return swirls(p, f) * f.strength;
-        }
-    }
-}
-
 @compute @workgroup_size(64)
 fn move_(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= step_.count {
@@ -135,16 +79,11 @@ fn move_(@builtin(global_invocation_id) id: vec3<u32>) {
     var slow = 0.;
     for (var i = 0u; i < step_.forces; i++) {
         let f = forces[i];
-        var works = f.bodies == 0u;
-        for (var k = 0u; k < f.bodies && !works; k++) {
-            let b = bodies[f.body + k];
-            works = away(b, seen(b, s.place)) <= 0.;
-        }
-        if works {
-            if f.kind == 4u {
+        if works(f, s.place) {
+            if f.kind == SLOW {
                 slow += f.strength;
             } else {
-                gain += push(f, s.place);
+                gain += push(f, s.place, step_.time);
             }
         }
     }

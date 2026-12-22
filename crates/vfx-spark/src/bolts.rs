@@ -8,11 +8,10 @@ use std::collections::VecDeque;
 
 use bytemuck::{Pod, Zeroable};
 use vfx_gpu::{Gpu, Kernel, Lines, Shader};
-use vfx_plan::{Plan, Strike};
+use vfx_plan::{BODIES, PackedBody, Plan, Strike};
 use wgpu::BufferUsages as Usage;
 
 use crate::list;
-use crate::pack::{PackedBody, body};
 
 /// Pieces of the bolt itself, and of a fork with its twigs. These are in `bolts.wgsl` too.
 const MAIN: u32 = 256;
@@ -57,7 +56,7 @@ impl Bolts {
     /// Without any yet.
     #[must_use]
     pub fn new(gpu: &Gpu) -> Self {
-        let pieces = [include_str!("bodies.wgsl"), include_str!("bolts.wgsl")];
+        let pieces = [BODIES, include_str!("bolts.wgsl")];
         Self {
             gpu: gpu.clone(),
             grow: Shader::new(gpu, "bolts", &pieces).kernel("grow", &[]),
@@ -145,7 +144,7 @@ impl Storm {
         let mut bodies: Vec<PackedBody> = Vec::new();
         let packed = self.living.iter().map(|s| {
             let first = bodies.len() as u32;
-            bodies.extend(s.ends.iter().chain(&s.colliders).map(body));
+            bodies.extend(s.ends.iter().chain(&s.colliders).map(PackedBody::new));
             PackedStrike {
                 seed: s.seed,
                 age: s.age(steps).unwrap_or(s.life),

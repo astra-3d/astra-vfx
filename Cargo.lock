@@ -3129,6 +3129,7 @@ dependencies = [
 name = "vfx-plan"
 version = "0.0.0"
 dependencies = [
+ "bytemuck",
  "glam",
  "libm",
  "vfx-model",
@@ -3139,7 +3140,6 @@ name = "vfx-spark"
 version = "0.0.0"
 dependencies = [
  "bytemuck",
- "glam",
  "vfx-gpu",
  "vfx-model",
  "vfx-plan",

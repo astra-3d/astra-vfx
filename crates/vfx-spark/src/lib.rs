@@ -14,7 +14,7 @@ pub use bolts::Bolts;
 use std::collections::VecDeque;
 
 use vfx_gpu::{Gpu, Kernel, Points, Shader};
-use vfx_plan::{Frame, Particles, Plan, Room, STEP};
+use vfx_plan::{BODIES, FORCES, Frame, Particles, Plan, Room, STEP};
 use wgpu::BufferUsages as Usage;
 
 /// Numbers of 32 bits that a particle takes.
@@ -77,7 +77,7 @@ impl Sparks {
     /// Without any yet.
     #[must_use]
     pub fn new(gpu: &Gpu) -> Self {
-        let pieces = [include_str!("bodies.wgsl"), include_str!("step.wgsl")];
+        let pieces = [BODIES, FORCES, include_str!("step.wgsl")];
         let shader = Shader::new(gpu, "sparks", &pieces);
         Self {
             gpu: gpu.clone(),

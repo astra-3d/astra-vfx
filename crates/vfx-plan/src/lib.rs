@@ -5,11 +5,13 @@
 
 mod body;
 mod force;
+mod pack;
 mod plan;
 mod strike;
 
 pub use body::{Body, Form, standing};
 pub use force::{Force, Push};
 pub use glam::{EulerRot, Quat, Vec3};
+pub use pack::{BODIES, FORCES, PackedBody, PackedForce};
 pub use plan::{Frame, MOST_PARTICLES, Particles, Plan, Room, STEP, Source};
 pub use strike::{Bolt, Strike};
