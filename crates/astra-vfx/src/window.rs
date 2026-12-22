@@ -1,0 +1,184 @@
+//! The window: the graph with its bar, and a line that says what is going on.
+
+use crate::document::{Document, Edit};
+use crate::graph::{self, GraphView};
+use crate::look::{self, Icon, IconText};
+use astra::canvas::Camera;
+use astra::layout::{Align, Extent, SizeHint};
+use astra::reactive::memo;
+use astra::render::Border;
+use astra::ui::{
+    ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget,
+};
+use astra::widgets::{Flex, Label, TextCache, Tooltip};
+use astra::{Insets, Key, NamedKey, Point, PointerButton, Rect};
+
+/// Heights of the bar above the graph and of the line at the bottom.
+const BAR: f32 = 34.;
+const STATUS: f32 = 26.;
+/// Width of the tab with the name of the panel.
+const TAB: f32 = 142.;
+
+struct Window {
+    document: Document,
+    title: TextCache,
+}
+impl Widget for Window {
+    fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::new(Extent::expanding(0., 0.), Extent::expanding(0., 0.))
+    }
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        let r = cx.rect();
+        let buttons = cx.child_hints()[1].preferred().width;
+        let top = r.y() + BAR;
+        let split = (r.max.y - STATUS).max(top);
+        cx.place_child(0, Rect::new(r.x(), top, r.max.x, split));
+        let left = (r.max.x - buttons - 8.).max(r.x() + TAB);
+        cx.place_child(1, Rect::new(left, r.y(), r.max.x, top));
+        cx.place_child(2, Rect::new(r.x(), split, r.max.x, r.max.y));
+    }
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        let r = cx.rect();
+        cx.list().fill_rect(r, look::BAR);
+        let tab = Rect::from_xywh(r.x(), r.y(), TAB, BAR);
+        cx.list().fill_rect(tab, look::CANVAS);
+        for i in 0..8_u8 {
+            let (x, y) = (f32::from(i % 2) * 7., f32::from(i / 2) * 5.);
+            let dot = Rect::from_xywh(r.x() + 8. + x, r.y() + 8. + y, 2.5, 2.5);
+            cx.list().fill_rect(dot, look::WIRE);
+        }
+        let title = self.title.get(cx.fonts(), "Node Graph", &look::text(1.12));
+        let y = (tab.center().y - title.size().height / 2.).round();
+        cx.list()
+            .text(Point::new(r.x() + 38., y), &title, look::TITLE);
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        let held = cx.modifiers();
+        let Event::Key(k) = event else {
+            return Propagation::Continue;
+        };
+        let Key::Character(key) = &k.key else {
+            return Propagation::Continue;
+        };
+        if !k.pressed || !held.command() {
+            return Propagation::Continue;
+        }
+        match (key.to_lowercase().as_str(), held.shift) {
+            ("s", false) => self.document.save(),
+            ("z", false) => self.document.apply(Edit::Undo),
+            ("z", true) => self.document.apply(Edit::Redo),
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+}
+
+/// A button with an icon of the library.
+struct IconButton<F> {
+    icon: Icon,
+    name: &'static str,
+    text: IconText,
+    act: F,
+}
+impl<F: FnMut(&mut EventCx<'_>) + 'static> Widget for IconButton<F> {
+    fn measure(&mut self, _: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::new(Extent::fixed(26.), Extent::fixed(26.))
+    }
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        let r = cx.rect();
+        let ink = if cx.is_hovered() {
+            look::TITLE
+        } else {
+            look::LABEL
+        };
+        if cx.is_pressed() {
+            cx.list().fill_rounded_rect(r, 5., look::CANVAS);
+        }
+        self.text.paint(cx, self.icon, r.center(), 18., ink);
+        if cx.shows_focus() {
+            let ring = Border::new(1.5, look::SELECTED);
+            cx.list().stroke_rounded_rect(r, 5., ring);
+        }
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        match event {
+            Event::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            } => {}
+            Event::PointerUp {
+                button: PointerButton::Primary,
+                position,
+            } => {
+                if cx.is_pressed() && cx.rect().contains(*position) {
+                    (self.act)(cx);
+                }
+            }
+            Event::Key(k)
+                if k.pressed
+                    && !k.repeat
+                    && (k.key.is(NamedKey::Enter) || k.key.is(NamedKey::Space)) =>
+            {
+                (self.act)(cx);
+            }
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+    fn accepts_focus(&self) -> bool {
+        true
+    }
+    fn role(&self) -> Role {
+        Role::Button
+    }
+    fn label(&self) -> Option<String> {
+        Some(self.name.into())
+    }
+}
+
+fn button(icon: Icon, name: &'static str, act: impl FnMut(&mut EventCx<'_>) + 'static) -> Element {
+    Tooltip::new(name).with(IconButton {
+        icon,
+        name,
+        text: IconText::default(),
+        act,
+    })
+}
+
+fn buttons(document: Document) -> Element {
+    let center = move || {
+        let view = document.view.get_untracked();
+        view.map_or(Point::ZERO, |(_, camera)| camera.center)
+    };
+    let row = [
+        button(look::SEARCH, "Find a node to add  ·  Tab", move |cx| {
+            graph::add(cx, document, center(), None);
+        }),
+        button(look::FOCUS, "Show what is selected", move |_| {
+            document.focus()
+        }),
+        button(look::FULL, "Full size", move |_| {
+            document.camera.set(Some(Camera::new(center(), 1.)));
+        }),
+        button(look::FIT, "Show the whole graph  ·  F", move |_| {
+            document.camera.set(None);
+        }),
+    ];
+    Flex::row().spacing(4.).cross_align(Align::Center).with(row)
+}
+
+pub fn root(document: Document) -> Element {
+    let status = Flex::row()
+        .padding(Insets::symmetric(10., 0.))
+        .cross_align(Align::Center)
+        .with([Label::new(memo(move || document.status())).into()]);
+    let window = Window {
+        document,
+        title: TextCache::default(),
+    };
+    Element::new(window).children([
+        Element::new(GraphView::new(document)).clip(true),
+        buttons(document),
+        status,
+    ])
+}

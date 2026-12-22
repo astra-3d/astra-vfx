@@ -1,12 +1,21 @@
 # Status
 
-As of 23 December 2026.
+As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is done.
 
 ## Works
 
 - **The document** (`vfx-model`). Seventeen kinds of nodes with their pins and settings, listed in [nodes.md](nodes.md); links that are checked, without circles; gradients; waves and envelopes that drive any number; files that are checked when they are read; three examples.
+- **The window** (`astra-vfx`). Shows and edits the graph: add, connect, move, turn off, delete, undo; saves to the file that was opened.
+- **Without a window**: writing examples to files, and pictures of the window.
 
 ## Not there yet
 
-- **No effect is simulated or drawn.** Of the nodes, only *Wave*, *Envelope* and *Gradient* compute something. The settings of the others are a first draft: what a solver really needs shows when it is built, and until the first release files may break.
-- There is no window yet.
+- **No effect is simulated or drawn.** Of the nodes, only *Wave*, *Envelope* and *Gradient* compute something, and nothing shows it. The settings of the others are a first draft: what a solver really needs shows when it is built, and until the first release files may break.
+- Settings cannot be changed in the window; the panel for them comes with step 3. In a file they can.
+- Opening and saving under another name in the window; copying nodes; names of nodes; notes and groups.
+- The dots beside "Node Graph" are only drawn. There are no other panels to move yet.
+
+## Checked
+
+- The document gives the same bits on Linux, macOS and Windows, in CI.
+- The window on macOS (Apple M4). **Nobody has seen it on Windows or Linux**, where only the tests run.

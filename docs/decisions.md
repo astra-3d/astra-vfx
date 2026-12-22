@@ -15,3 +15,7 @@
 | 2026-12-23 | Numbers over time are functions of time, with `libm`. | They can be asked for in any order, and are the same on every system. |
 | 2026-12-23 | A crate is made in the step that fills it. | Empty crates look like progress and fix borders before anybody knows them. |
 | 2026-12-23 | Sparks come before gas, and gas before liquid. | Each needs what the one before it built, and spells for games are useful first. |
+| 2026-12-23 | A graph of our own instead of the node editor of Astra. | The owner chose a look that its themes cannot give, and forces have to meet in one input. The canvas below it is still Astra's. |
+| 2026-12-23 | Pins are coloured by what they carry; wires are grey until the pointer is on them. | Colour shows what fits. Coloured wires as well would be loud in a large graph. |
+| 2026-12-23 | Icons from Phosphor (MIT), as its font. | The owner prefers a library to icons of our own. The font needs no code for SVG and stays sharp at every zoom. The price is 570 KB in the program. |
+| 2026-12-23 | A wire with a number can be dropped on a card, which asks what it should drive. | A pin for every number would make cards long. The pin appears once something is linked. |

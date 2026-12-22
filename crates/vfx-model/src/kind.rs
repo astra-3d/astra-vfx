@@ -486,7 +486,7 @@ kinds! {
     /// Something that shines.
     Light => Row {
         name: "Light",
-        group: "Picture",
+        group: "Look",
         about: "A lamp or the sun. Points and lines can shine too, such as lightning in a cloud.",
         inputs: &[one("color", "Color", Carries::Color), many("points", "Points", Carries::Points), many("lines", "Lines", Carries::Lines)],
         outputs: &[out("light", "Light", Carries::Light)],
@@ -499,7 +499,7 @@ kinds! {
     /// Puts results and lights into one picture.
     Scene => Row {
         name: "Scene",
-        group: "Picture",
+        group: "Look",
         about: "Puts everything that should be seen into one picture, with its lights.",
         inputs: &[
             many("volumes", "Volumes", Carries::Volume),

@@ -13,7 +13,7 @@ One free program for every visual effect of a game or a film, that one person ca
 
 ## Not goals
 
-- Reading or writing the project files of other effects programs, or copying their interface, names or presets.
+- Reading or writing the project files of other effects programs, or copying their icons, names or presets.
 - Exact physics. A setting is there because it changes how an effect looks.
 - Being a general modelling program, a compositor or a game engine.
 

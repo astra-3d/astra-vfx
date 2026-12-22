@@ -216,7 +216,7 @@ A number that rises, stays and falls once: the burst of a spell.
 | Hold | 0.5 s | 0 to 10000 | How long it stays at the top. |
 | Fall | 0.5 s | 0 to 10000 | How long it falls. |
 
-## Picture
+## Look
 
 ### Light
 

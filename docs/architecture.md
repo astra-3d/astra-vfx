@@ -143,9 +143,21 @@ Without a graphics card it still works, slowly, through the software drivers tha
 - Loops in shaders have fixed upper ends, so no effect can hang a graphics card.
 - Files are written next to the old one and then moved over it.
 
-## What we need from Astra GUI
+## The window
 
-Fixed in Astra, not worked around for long:
+Built with Astra GUI, whose device is also the one that computes, so results are drawn without a copy.
 
-- Several links into one input. Its graph allows one, so the editor shows an input that takes many as a row of pins with a free one at the end.
-- Optional features when the device is made, for timing and subgroups. Today it asks for none.
+```
+ main.rs       command line, starting the window, pictures of it
+ window.rs     the window: bar, graph, status, shortcuts
+ graph.rs      cards, pins and wires on the canvas of Astra, and the mouse
+ board.rs      where cards and wires are, made anew from the effect after an edit
+ document.rs   the open effect with undo and its file; every edit goes through it
+ look.rs       colours, sizes, texts and icons
+```
+
+**The graph is our own**, on the canvas of Astra, which brings moving around, zoom, selecting and dragging. The node editor of Astra has a fixed look and allows one link at an input. Ours has dark cards with rows of named pins, coloured by what they carry, and inputs that take many wires.
+
+**Icons** are those of [Phosphor](https://phosphoricons.com) in two tones. The library comes as a font made from its SVG files, so icons are drawn as text is: sharp at every zoom, in any colour, in the same draw call.
+
+**Still missing in Astra:** optional features when the device is made, for timing and subgroups. Today it asks for none.

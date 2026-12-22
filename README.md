@@ -2,7 +2,9 @@
 
 An open-source tool for visual effects, for games and film: liquids, smoke, fire, lightning, particles and spells, in one graph.
 
-**It is at its beginning.** The architecture and the document stand; nothing is simulated yet. [docs/status.md](docs/status.md) says exactly what works.
+**It is at its beginning.** The architecture, the document and the node graph stand; **nothing is simulated yet**. [docs/status.md](docs/status.md) says exactly what works.
+
+![The node graph with a fireball: fire, sparks and a light from one burst](docs/images/node-graph.png)
 
 ## The idea
 
@@ -14,6 +16,25 @@ A spell is rarely one thing. A fireball is fire, smoke, sparks, a light and a sh
 - **Windows, Linux and macOS**, on graphics cards of every brand, with a window and without.
 
 It is built with [Astra](https://github.com/astra-3d/astra-gui), a GUI framework in pure Rust, and is the sister of [Astra Tree](https://github.com/astra-3d/astra-tree) and [Astra Terrain](https://github.com/astra-3d/astra-terrain).
+
+## Run
+
+Needs a stable Rust toolchain, and on Linux `pkg-config` and the development files of fontconfig (`libfontconfig1-dev` on Debian and Ubuntu).
+
+```sh
+cargo run --release -- --example Fireball       # or Splash, Thunderstorm
+cargo run --release -- --example Fireball --write my.avfx
+cargo run --release -- my.avfx
+```
+
+| In the graph | Input |
+|---|---|
+| Add a node | Double-click free space, or Tab |
+| Connect | Drag from a dot to another, or into free space for a new node |
+| Drive a number | Drag a *Number* onto a card |
+| Remove a wire | Right-click it |
+| Move around, zoom | Middle button or Space and drag, scroll |
+| Undo, redo, save | Ctrl or Cmd with Z, Shift+Z, S |
 
 ## Read on
 
@@ -27,6 +48,6 @@ It is built with [Astra](https://github.com/astra-3d/astra-gui), a GUI framework
 
 ## Licence
 
-MIT or Apache-2.0, at your choice.
+MIT or Apache-2.0, at your choice. The icons are from [Phosphor](https://phosphoricons.com) (MIT), the Inter font is under the SIL Open Font License; see [assets](assets/README.md).
 
 Astra VFX is not affiliated with JangaFX, SideFX or any other maker of effects software. Names of their products are trademarks of their owners.

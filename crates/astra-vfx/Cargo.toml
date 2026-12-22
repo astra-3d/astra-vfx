@@ -1,0 +1,18 @@
+[package]
+name = "astra-vfx"
+description = "A tool for visual effects in games and film, built with Astra."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Follows the main branch; Cargo.lock holds the exact commit. `cargo update -p astra` moves it.
+astra = { git = "https://github.com/astra-3d/astra-gui", features = ["full"] }
+png = "0.18.1"
+vfx-model.workspace = true
