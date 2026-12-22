@@ -50,14 +50,11 @@ fn shapes(document: Document, step: u32) -> Vec<Line> {
     lines.collect()
 }
 
-/// The eye, which sees the whole effect until somebody moves it.
-fn eye(document: Document) -> Eye {
-    document.eye.get().unwrap_or_else(|| {
-        let bounds = document.player.plan.with(|p| p.bounds());
-        let [low, high] = bounds.unwrap_or([Vec3::splat(-1.), Vec3::ONE]);
-        // The floor belongs to the picture, and little happens below it.
-        Eye::framing([low.with_y(low.y.clamp(-1., 0.)), high])
-    })
+/// Where one sees the whole of an effect.
+pub fn whole(plan: &Plan) -> Eye {
+    let [low, high] = plan.bounds().unwrap_or([Vec3::splat(-1.), Vec3::ONE]);
+    // The floor belongs to the picture, and little happens below it.
+    Eye::framing([low.with_y(low.y.clamp(-1., 0.)), high])
 }
 
 fn plain(color: Color) -> [f32; 3] {
@@ -78,7 +75,7 @@ pub fn view(document: Document) -> Element {
             }
             let moment = player.moment.get();
             Scene {
-                eye: eye(document),
+                eye: document.eye.get(),
                 lines: shapes(document, moment.step),
                 plan: player.plan.get(),
                 moment,
@@ -131,17 +128,13 @@ fn navigate(
     cx: &mut EventCx<'_>,
     event: &Event,
 ) -> Propagation {
-    let change = |by: &dyn Fn(&mut Eye)| {
-        let mut eye = untrack(|| eye(document));
-        by(&mut eye);
-        document.eye.set(Some(eye));
-    };
+    let change = |by: &dyn Fn(&mut Eye)| document.eye.update(|eye| by(eye));
     match event {
         Event::PointerDown {
             clicks: 2,
             button: PointerButton::Primary,
             ..
-        } => document.eye.set(None),
+        } => document.see_all(),
         Event::PointerDown {
             position, button, ..
         } => {
@@ -177,7 +170,7 @@ fn navigate(
                 Key::Named(NamedKey::ArrowUp) => (0., 0.08),
                 Key::Named(NamedKey::ArrowDown) => (0., -0.08),
                 Key::Character(c) if c.eq_ignore_ascii_case("f") => {
-                    document.eye.set(None);
+                    document.see_all();
                     return Propagation::Stop;
                 }
                 _ => return Propagation::Continue,
@@ -299,12 +292,13 @@ mod tests {
 
     #[test]
     fn the_eye_turns_with_the_mouse_and_comes_back() {
-        let document = Document::new((EXAMPLES[0].effect)(), None);
+        let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
+        let document = Document::new((fireball.effect)(), None);
         let mut ui = Ui::with_theme(fonts(), theme(), view(document));
         ui.set_size(Size::new(400., 300.));
         ui.frame(Duration::ZERO);
         assert!(!shapes(document, 0).is_empty());
-        let before = eye(document);
+        let before = document.eye.get_untracked();
         let button = PointerButton::Primary;
         ui.handle_input(InputEvent::PointerMove(Point::new(100., 100.)));
         ui.handle_input(InputEvent::PointerButton {
@@ -316,10 +310,21 @@ mod tests {
             button,
             pressed: false,
         });
-        let after = document.eye.get_untracked().expect("somebody moved it");
+        let after = document.eye.get_untracked();
         assert!(after.yaw != before.yaw && after.pitch > before.pitch);
         assert_eq!(after.target, before.target);
-        document.eye.set(None);
-        assert_eq!(eye(document), before);
+        // No edit moves it, however large the effect gets.
+        let far = document.eye.get_untracked();
+        assert!(document.select_named("Core"));
+        let core = document.selected().unwrap();
+        document.set(core, "width", vfx_model::Value::Number(50.));
+        document.apply(crate::document::Edit::Switch(core));
+        document.apply(crate::document::Edit::Undo);
+        document.apply(crate::document::Edit::Undo);
+        assert_eq!(document.eye.get_untracked(), far);
+        document.see_all();
+        assert_eq!(document.eye.get_untracked(), before);
+        document.apply(crate::document::Edit::Switch(core));
+        assert_eq!(document.eye.get_untracked(), before);
     }
 }

@@ -238,7 +238,7 @@ pub fn root(document: Document) -> Element {
         }),
         changing(play, "Play or pause  ·  Space", move |_| player.toggle()),
         button(look::FIT, "Show the whole effect  ·  F", move |_| {
-            document.eye.set(None);
+            document.see_all();
         }),
     ];
     let controls = Flex::row()

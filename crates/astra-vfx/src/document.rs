@@ -2,6 +2,7 @@
 
 use crate::board::{Board, End, new_size};
 use crate::player::Player;
+use crate::view::whole;
 use astra::canvas::{Camera, Selection};
 use astra::reactive::{Signal, batch, signal};
 use astra::{Point, Rect, Vec2};
@@ -59,8 +60,8 @@ pub struct Document {
     /// The area of the graph in the window, and what it shows now.
     pub view: Signal<Option<(Rect, Camera)>>,
     pub selection: Signal<Selection>,
-    /// Where the 3D view looks from. None sees everything.
-    pub eye: Signal<Option<Eye>>,
+    /// Where the 3D view looks from. Only the person who looks moves it.
+    pub eye: Signal<Eye>,
     /// What is played, and which moment of it.
     pub player: Player,
     history: Signal<History>,
@@ -77,15 +78,16 @@ pub struct Document {
 impl Document {
     pub fn new(effect: Effect, file: Option<PathBuf>) -> Self {
         let effect = Rc::new(effect);
+        let player = Player::new(&effect);
         Self {
             board: signal(Rc::new(Board::new(&effect))),
-            player: Player::new(&effect),
+            eye: signal(whole(&player.plan.get_untracked())),
+            player,
             view: signal(None),
             saved: signal(Rc::clone(&effect)),
             effect: signal(effect),
             camera: signal(None),
             selection: signal(Selection::new()),
-            eye: signal(None),
             history: signal(History::default()),
             round: signal(0),
             last: signal(None),
@@ -128,6 +130,10 @@ impl Document {
             self.effect.set(effect);
             self.note.set(None);
         });
+    }
+    /// Moves the eye to where it sees the whole effect. Edits leave it where it is.
+    pub fn see_all(self) {
+        self.eye.set(whole(&self.player.plan.get_untracked()));
     }
     /// Changes the effect as one step to undo, or not at all if something is wrong.
     fn step<T>(self, change: impl FnOnce(&mut Effect) -> Result<T, EffectError>) -> Option<T> {
