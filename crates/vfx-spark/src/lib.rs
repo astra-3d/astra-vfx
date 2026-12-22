@@ -1,4 +1,4 @@
-//! Particles on the graphics card.
+//! Particles and lightning on the graphics card.
 //!
 //! **A ring instead of a list of free places.** Particles are numbered as they start, and
 //! number `n` lies at `n % capacity`. As all that start together have died by the same step,
@@ -6,7 +6,10 @@
 //! the plan alone. So nothing is counted, searched or read back, and the memory never
 //! has to be tidied up.
 
+mod bolts;
 mod pack;
+
+pub use bolts::Bolts;
 
 use std::collections::VecDeque;
 

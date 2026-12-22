@@ -2,7 +2,7 @@
 use vfx_gpu::{Gpu, Timer};
 use vfx_model::{Effect, Kind, Value};
 use vfx_plan::Plan;
-use vfx_spark::Sparks;
+use vfx_spark::{Bolts, Sparks};
 
 const ROUNDS: usize = 60;
 
@@ -50,6 +50,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ms.sort_by(f64::total_cmp);
             if let (Some(middle), Some(slowest)) = (ms.get(ms.len() / 2), ms.last()) {
                 println!("{count} {label:<13} {who:<14} {middle:6.2} {slowest:6.2}");
+            }
+        }
+    }
+    // Nine bolts that divide as often as they can: about a thousand branches.
+    let mut e = Effect::new("Measure");
+    let [start, end, bolt] =
+        [Kind::Shape, Kind::Shape, Kind::Lightning].map(|k| e.add(k, k.name()));
+    let (start, end, bolt) = (start?, end?, bolt?);
+    for (id, key, value) in [
+        (end, "y", -10.),
+        (bolt, "rate", 540.),
+        (bolt, "life", 1.),
+        (bolt, "branches", 1.),
+    ] {
+        e.set(id, key, Value::Number(value))?;
+    }
+    e.connect((start, "shape"), (bolt, "start"))?;
+    e.connect((end, "shape"), (bolt, "end"))?;
+    let plan = Plan::new(&e);
+    let mut timer = Timer::new(&gpu, 1);
+    for steps in [1, 60] {
+        let (mut card, mut processor) = (Vec::new(), Vec::new());
+        let mut pieces = 0;
+        for _ in 0..ROUNDS {
+            let mut bolts = Bolts::new(&gpu);
+            bolts.prepare(&plan);
+            bolts.go(&plan, steps - 1);
+            let begin = std::time::Instant::now();
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            bolts.record(&mut timer.pass(&mut encoder, "bolts"), &plan, steps);
+            gpu.queue.submit([encoder.finish()]);
+            processor.push(begin.elapsed().as_secs_f64() * 1e3);
+            card.extend(timer.read(&gpu)?.first().map(|(_, ms)| *ms));
+            pieces = bolts.lines().map(|l| l.count).sum();
+        }
+        for (who, mut ms) in [("graphics card", card), ("processor", processor)] {
+            ms.sort_by(f64::total_cmp);
+            if let (Some(middle), Some(slowest)) = (ms.get(ms.len() / 2), ms.last()) {
+                println!("{pieces} pieces of bolts, {who:<14} {middle:6.2} {slowest:6.2}");
             }
         }
     }

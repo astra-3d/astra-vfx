@@ -1,12 +1,16 @@
 //! Draws small pictures and looks at their pixels.
 use vfx_draw::{Eye, Glow, Line, Stage, Target, Vec3};
-use vfx_gpu::{Gpu, Points};
+use vfx_gpu::{Gpu, Lines, Points};
 
 /// A multiple of 64, so rows have no gaps when they are copied.
 const SIDE: u32 = 128;
 
 /// With one particle of white light for each of these: place, age, speed and life.
 fn picture(eye: Eye, lines: &[Line], sparks: &[[f32; 8]]) -> Vec<[u8; 4]> {
+    shining(eye, lines, sparks, &[])
+}
+/// And with white pieces of lines: one end, the width, the other end, and how they glow.
+fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -> Vec<[u8; 4]> {
     let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let size = wgpu::Extent3d {
@@ -46,7 +50,17 @@ fn picture(eye: Eye, lines: &[Line], sparks: &[[f32; 8]]) -> Vec<[u8; 4]> {
             colors: vec![[1.; 3]; 64],
         };
         let mut glow = Glow::new(&gpu.device, format);
-        glow.draw(&gpu.queue, &mut encoder, &target, eye, &[points]);
+        glow.draw(&gpu.queue, &mut encoder, &target, eye, &[points], &[]);
+    }
+    if !pieces.is_empty() {
+        let words: Vec<u32> = pieces.as_flattened().iter().map(|v| v.to_bits()).collect();
+        let lines = Lines {
+            data: gpu.upload("lines", &words, wgpu::BufferUsages::empty()),
+            count: pieces.len() as u32,
+            colors: vec![[1.; 3]; 64],
+        };
+        let mut glow = Glow::new(&gpu.device, format);
+        glow.draw(&gpu.queue, &mut encoder, &target, eye, &[], &[lines]);
     }
     let pixels = gpu.buffer("pixels", SIDE * SIDE, wgpu::BufferUsages::empty());
     let copy = wgpu::TexelCopyBufferInfo {
@@ -129,4 +143,26 @@ fn particles_shine_where_they_are_and_leave_a_trail() {
     let (left, right) = (at(-0.4, 50.)[0], at(0.4, 50.)[0]);
     assert!(left > 100 && right < left / 2, "{left} {right}");
     assert!(at(0., 51.)[0] < 60, "{:?}", at(0., 51.));
+}
+
+/// Where pieces meet there is neither a knot nor a gap.
+#[test]
+fn a_line_looks_the_same_in_one_piece_and_in_many() {
+    let eye = Eye {
+        yaw: 0.,
+        pitch: 0.,
+        distance: 4.,
+        target: Vec3::Y * 50.,
+    };
+    // One and a tenth as floats of 16 bits.
+    let glow = f32::from_bits(0x2e66_3c00);
+    let line = |parts: u8| {
+        let x = |i: u8| f32::from(i) / f32::from(parts) * 2. - 1.;
+        let pieces = (0..parts).map(|i| [x(i), 50., 0., 0.1, x(i + 1), 50., 0., glow]);
+        shining(eye, &[], &[], &pieces.collect::<Vec<_>>())
+    };
+    let (one, many) = (line(1), line(16));
+    assert!(one.iter().any(|p| p[0] > 120));
+    let off = one.iter().zip(&many).map(|(a, b)| a[0].abs_diff(b[0]));
+    assert!(off.max().unwrap() <= 3);
 }

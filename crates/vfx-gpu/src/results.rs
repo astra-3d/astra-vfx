@@ -20,3 +20,18 @@ pub struct Points {
     /// Linear light, from death to birth. At most 64.
     pub colors: Vec<[f32; 3]>,
 }
+
+/// Lines on the graphics card, as solvers give them to drawing and exports.
+///
+/// They are made of straight pieces, in any order. Each takes 32 bytes: one end and how thick
+/// it is in metres, then the other end and two floats of 16 bits: where in the colours it is
+/// and how bright. A piece without thickness is not there.
+#[derive(Clone, Debug)]
+pub struct Lines {
+    /// The pieces.
+    pub data: wgpu::Buffer,
+    /// How many there are.
+    pub count: u32,
+    /// Linear light, from the end of a line's life to its beginning. At most 64.
+    pub colors: Vec<[f32; 3]>,
+}

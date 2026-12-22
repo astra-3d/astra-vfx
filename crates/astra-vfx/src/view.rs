@@ -96,11 +96,11 @@ pub fn view(document: Document) -> Element {
             };
             let colors = [look::CANVAS, look::WIRE].map(plain);
             if let Some(d) = &mut drawing {
-                let points = d.solvers.go(&scene.plan, scene.moment);
+                let (points, lines) = d.solvers.go(&scene.plan, scene.moment);
                 let (queue, encoder, eye) = (&gpu.queue, frame.encoder, scene.eye);
                 d.stage
                     .draw(queue, encoder, &target, eye, colors, &scene.lines);
-                d.glow.draw(queue, encoder, &target, eye, &points);
+                d.glow.draw(queue, encoder, &target, eye, &points, &lines);
             }
         },
     )

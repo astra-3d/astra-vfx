@@ -197,7 +197,18 @@ fn thunderstorm() -> Effect {
         Kind::Lightning,
         "Bolt",
         [230., 150.],
-        &[("rate", 0.7), ("branches", 0.7), ("width", 0.1)],
+        &[
+            ("rate", 0.7),
+            ("life", 0.4),
+            ("branches", 0.7),
+            ("width", 0.1),
+        ],
+    );
+    let electric = b.gradient(
+        "Electric",
+        [0., 300.],
+        Blend::Light,
+        &[(0., "#3a1a8c"), (0.5, "#5a78ff"), (1., "#d4e4ff")],
     );
     let scorch = b.node(
         Kind::Source,
@@ -217,6 +228,7 @@ fn thunderstorm() -> Effect {
         (cloud, "shape", vapour, "shapes"),
         (cloud, "shape", bolt, "start"),
         (ground, "shape", bolt, "end"),
+        (electric, "color", bolt, "color"),
         (ground, "shape", gas, "colliders"),
         (bolt, "lines", scorch, "lines"),
         (bolt, "lines", flash, "lines"),

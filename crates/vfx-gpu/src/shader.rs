@@ -81,6 +81,17 @@ impl Kernel {
         pass.set_bind_group(0, data, &[]);
         pass.dispatch_workgroups(groups, 1, 1);
     }
+    /// Runs so many groups next to each other in so many rows.
+    pub fn grid(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        data: &wgpu::BindGroup,
+        [groups, rows]: [u32; 2],
+    ) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, data, &[]);
+        pass.dispatch_workgroups(groups, rows, 1);
+    }
     /// Runs as many groups as three numbers in a buffer say.
     pub fn run(
         &self,

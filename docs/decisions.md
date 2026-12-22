@@ -31,3 +31,6 @@
 | 2026-12-23 | After an edit, the steps since the oldest living particle started are done again. | The picture is, bit for bit, what the changed effect would have led to, also when paused. It costs one lifetime, not the whole past: 6 to 8 ms for *Fireball* on an Apple M4. |
 | 2026-12-23 | Changes of one setting within 0.8 s are one step to undo. | A drag makes hundreds. |
 | 2026-12-23 | Our own bar for gradients instead of Astra's editor. | Astra mixes colours in another way than the effect and always wants a colour at both ends. The bar has to show what the effect will have. |
+| 2026-12-23 | Lightning is a formula: every point of a bolt, its forks and twigs is computed alone, from a random number. | Reed and Wyvill (1994) grow branches one after the other, and dielectric breakdown (1984) solves a field for every bit of growth. We take from them how it looks: forks at small angles, a dim leader before the flash. The formula has no order, so all pieces are made at once, and any moment can be shown without those before it. |
+| 2026-12-23 | Pieces of glowing lines fade in at one end just as the next one fades out there. | They are added up, and otherwise every joint would be a bright knot. |
+| 2026-12-23 | The camera moves only by hand, or when asked to show everything. | It followed the size of the effect, so turning a node off made the view jump. |

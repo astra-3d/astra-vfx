@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use glam::Vec3;
 use vfx_model::{Effect, Gradient, Kind, Node, NodeId, Numbers};
 
-use crate::{Body, Force};
+use crate::{Body, Bolt, Force, Strike};
 
 /// Seconds from one step to the next.
 pub const STEP: f32 = 1. / 60.;
@@ -78,6 +78,8 @@ pub struct Plan {
     pub steps: Option<u32>,
     /// The *Particles* nodes that are on.
     pub particles: Vec<Room>,
+    /// The *Lightning* nodes that are on.
+    pub bolts: Vec<Bolt>,
 }
 impl Plan {
     /// Looks through the whole effect once.
@@ -87,6 +89,7 @@ impl Plan {
             effect: effect.clone(),
             steps: length(effect).map(|s| libm::ceilf(s / STEP) as u32),
             particles: Vec::new(),
+            bolts: Bolt::all(effect),
         };
         let mut rooms: Vec<_> = on(effect, Kind::Particles)
             .map(|n| (n, Window::default()))
@@ -122,6 +125,17 @@ impl Plan {
             })
             .collect();
         plan
+    }
+    /// Whether there is anything that changes as time goes on.
+    #[must_use]
+    pub fn moves(&self) -> bool {
+        !(self.particles.is_empty() && self.bolts.is_empty())
+    }
+    /// The strikes that begin in a step, for one of [`Self::bolts`].
+    #[must_use]
+    pub fn strikes(&self, bolt: usize, step: u32) -> Vec<Strike> {
+        let node = self.bolts.get(bolt).and_then(|b| self.effect.node(b.id));
+        node.map_or_else(Vec::new, |node| Strike::all(&self.effect, node, step))
     }
     /// The seed of everything random.
     #[must_use]
@@ -225,7 +239,7 @@ impl Particles {
     }
 }
 
-fn on(effect: &Effect, kind: Kind) -> impl Iterator<Item = &Node> {
+pub fn on(effect: &Effect, kind: Kind) -> impl Iterator<Item = &Node> {
     (effect.nodes().iter()).filter(move |n| n.kind() == kind && !n.off)
 }
 /// The nodes that are on and lead to an input.
@@ -237,7 +251,7 @@ fn linked<'e>(effect: &'e Effect, id: NodeId, key: &str) -> impl Iterator<Item =
         .filter_map(|id| effect.node(id))
         .filter(|n| !n.off)
 }
-fn bodies(effect: &Effect, node: &Node, key: &str, numbers: &Numbers) -> Vec<Body> {
+pub fn bodies(effect: &Effect, node: &Node, key: &str, numbers: &Numbers) -> Vec<Body> {
     linked(effect, node.id(), key)
         .filter_map(|n| Body::new(n, numbers))
         .collect()
@@ -258,11 +272,11 @@ fn sources(effect: &Effect, node: &Node, numbers: &Numbers, step: u32) -> Vec<So
 }
 /// A whole number that is right on average over the steps, without remembering anything:
 /// adding a multiple of the golden ratio spreads the ones that are rounded up evenly.
-fn whole(count: f32, step: u32) -> u32 {
+pub fn whole(count: f32, step: u32) -> u32 {
     let share = step.wrapping_mul(0x9e37_79b9) as f32 / 4_294_967_296.;
     libm::floorf(count + share.min(0.999_999)).clamp(0., MOST_PARTICLES as f32) as u32
 }
-fn colors(effect: &Effect, node: &Node) -> Vec<[f32; 3]> {
+pub fn colors(effect: &Effect, node: &Node) -> Vec<[f32; 3]> {
     let gradient: Option<Gradient> =
         linked(effect, node.id(), "color").find_map(|n| n.gradient("colors"));
     let at = |i: u8| f32::from(i) / f32::from(COLORS - 1);
@@ -280,7 +294,9 @@ fn length(effect: &Effect) -> Option<f32> {
     let burst = on(effect, Kind::Envelope)
         .map(|n| sum(n, &["start", "rise", "hold", "fall"]))
         .reduce(f32::max)?;
-    let life = on(effect, Kind::Particles).map(|n| sum(n, &["life"]));
+    let life = on(effect, Kind::Particles)
+        .chain(on(effect, Kind::Lightning))
+        .map(|n| sum(n, &["life"]));
     Some((burst + life.fold(0., f32::max)).clamp(0.5, LONGEST))
 }
 

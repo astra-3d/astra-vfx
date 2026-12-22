@@ -46,11 +46,6 @@ struct Force {
 @group(0) @binding(3) var<storage, read> sources: array<Source>;
 @group(0) @binding(4) var<storage, read> forces: array<Force>;
 
-fn mix_bits(x: u32) -> u32 {
-    var v = (x ^ (x >> 16u)) * 0x045d9f3bu;
-    v = (v ^ (v >> 15u)) * 0x2c1b3c6du;
-    return v ^ (v >> 16u);
-}
 // From 0 up to but not 1.
 fn random(number: u32, which: u32) -> f32 {
     let bits = mix_bits(number ^ mix_bits(which * 0x9e3779b9u + step_.seed));

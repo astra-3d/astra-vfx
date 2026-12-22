@@ -151,3 +151,10 @@ fn somewhere(b: Body, skin: bool, r: vec4<f32>) -> vec3<f32> {
         }
     }
 }
+
+// A number that looks random, another one for each.
+fn mix_bits(x: u32) -> u32 {
+    var v = (x ^ (x >> 16u)) * 0x045d9f3bu;
+    v = (v ^ (v >> 15u)) * 0x2c1b3c6du;
+    return v ^ (v >> 16u);
+}

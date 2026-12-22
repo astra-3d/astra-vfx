@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use vfx_gpu::Points;
+use vfx_gpu::{Lines, Points};
 
 use crate::{Eye, Target};
 
@@ -21,10 +21,11 @@ struct Look {
     colors: [[f32; 4]; 64],
 }
 
-/// Draws particles that shine, on top of what is there.
+/// Draws particles and lines that shine, on top of what is there.
 pub struct Glow {
     device: wgpu::Device,
     streak: wgpu::RenderPipeline,
+    line: wgpu::RenderPipeline,
     smaller: wgpu::RenderPipeline,
     larger: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
@@ -103,6 +104,7 @@ impl Glow {
                 LIGHT,
                 add,
             ),
+            line: pipeline(["line_vertex", "line_fragment"], TriangleStrip, LIGHT, add),
             smaller: whole("smaller", LIGHT, None),
             larger: whole("larger", LIGHT, add),
             develop: whole("develop", format, over),
@@ -166,7 +168,7 @@ impl Glow {
         }
     }
 
-    /// Adds the light of these particles to the target.
+    /// Adds the light of these particles and lines to the target.
     ///
     /// Call it once for each submission, as the eye is uploaded with it.
     pub fn draw(
@@ -176,8 +178,9 @@ impl Glow {
         target: &Target<'_>,
         eye: Eye,
         points: &[Points],
+        lines: &[Lines],
     ) {
-        if points.iter().all(|p| p.count == 0) {
+        if points.iter().all(|p| p.count == 0) && lines.iter().all(|l| l.count == 0) {
             return;
         }
         let size = target.size.map(|v| v.max(1));
@@ -187,7 +190,7 @@ impl Glow {
         let Some(pictures) = &self.pictures else {
             return;
         };
-        while self.looks.len() < points.len() {
+        while self.looks.len() < points.len() + lines.len() {
             self.looks
                 .push(self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("look of particles"),
@@ -197,50 +200,60 @@ impl Glow {
                 }));
         }
         let [position, right, up, forward] = eye.vectors(size);
-        let layout = self.streak.get_bind_group_layout(0);
-        let groups: Vec<_> = points
-            .iter()
-            .zip(&self.looks)
-            .map(|(p, buffer)| {
-                let mut colors = [[1.; 4]; 64];
-                for (to, [r, g, b]) in colors.iter_mut().zip(&p.colors) {
-                    *to = [*r, *g, *b, 1.];
-                }
-                let look = Look {
-                    position,
-                    right,
-                    up,
-                    forward,
-                    size: p.size,
-                    trail: p.trail,
-                    first: p.first,
-                    mask: p.capacity - 1,
-                    colors,
-                };
-                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
-                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("particles"),
-                    layout: &layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: buffer.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: p.data.as_entire_binding(),
-                        },
-                    ],
-                })
-            })
+        let look = Look {
+            position,
+            right,
+            up,
+            forward,
+            size: 0.,
+            trail: 0.,
+            first: 0,
+            mask: 0,
+            colors: [[1.; 4]; 64],
+        };
+        let points_ = points.iter().map(|p| {
+            let look = Look {
+                size: p.size,
+                trail: p.trail,
+                first: p.first,
+                mask: p.capacity - 1,
+                ..look
+            };
+            (&self.streak, 1, &p.data, p.count, &p.colors, look)
+        });
+        let lines = lines.iter();
+        let lines = lines.map(|l| (&self.line, 3, &l.data, l.count, &l.colors, look));
+        let all = points_.chain(lines).zip(&self.looks);
+        let all = all.filter(|((_, _, _, count, ..), _)| *count > 0);
+        let groups: Vec<_> = all
+            .map(
+                |((pipeline, binding, data, count, colors, mut look), buffer)| {
+                    for (to, [r, g, b]) in look.colors.iter_mut().zip(colors) {
+                        *to = [*r, *g, *b, 1.];
+                    }
+                    queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
+                    let entry = |binding, buffer: &wgpu::Buffer| (binding, buffer.clone());
+                    let entries = [entry(0, buffer), entry(binding, data)];
+                    let entries = entries.each_ref().map(|(binding, b)| wgpu::BindGroupEntry {
+                        binding: *binding,
+                        resource: b.as_entire_binding(),
+                    });
+                    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("what shines"),
+                        layout: &pipeline.get_bind_group_layout(0),
+                        entries: &entries,
+                    });
+                    (pipeline, group, count)
+                },
+            )
             .collect();
         let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         {
             let mut pass = begin(encoder, &pictures.views[0], black);
-            pass.set_pipeline(&self.streak);
-            for (group, p) in groups.iter().zip(points) {
+            for (pipeline, group, count) in &groups {
+                pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, group, &[]);
-                pass.draw(0..4, 0..p.count);
+                pass.draw(0..4, 0..*count);
             }
         }
         let mut whole = |view, load, pipeline, group| {

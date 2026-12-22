@@ -6,8 +6,10 @@
 mod body;
 mod force;
 mod plan;
+mod strike;
 
 pub use body::{Body, Form};
 pub use force::{Force, Push};
 pub use glam::{Quat, Vec3};
 pub use plan::{Frame, MOST_PARTICLES, Particles, Plan, Room, STEP, Source};
+pub use strike::{Bolt, Strike};

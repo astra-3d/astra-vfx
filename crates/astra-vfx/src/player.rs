@@ -3,10 +3,10 @@
 use astra::reactive::{Signal, batch, signal};
 use std::sync::Arc;
 use std::time::Duration;
-use vfx_gpu::{Gpu, Points};
+use vfx_gpu::{Gpu, Lines, Points};
 use vfx_model::Effect;
 use vfx_plan::{Plan, STEP};
-use vfx_spark::Sparks;
+use vfx_spark::{Bolts, Sparks};
 
 /// More steps are not made up for in one frame. A slow machine plays slower instead, and the
 /// window stays usable.
@@ -43,7 +43,7 @@ impl Player {
     }
     /// Whether anything changes as time goes on.
     pub fn moves(self) -> bool {
-        self.playing.get() && self.plan.with(|p| !p.particles.is_empty())
+        self.playing.get() && self.plan.with(|p| p.moves())
     }
     pub fn toggle(self) {
         self.playing.update(|p| *p = !*p);
@@ -91,6 +91,7 @@ impl Player {
 pub struct Solvers {
     gpu: Gpu,
     sparks: Sparks,
+    bolts: Bolts,
     plan: Option<Arc<Plan>>,
     run: u32,
 }
@@ -98,6 +99,7 @@ impl Solvers {
     pub fn new(gpu: Gpu) -> Self {
         Self {
             sparks: Sparks::new(&gpu),
+            bolts: Bolts::new(&gpu),
             gpu,
             plan: None,
             run: 0,
@@ -107,9 +109,10 @@ impl Solvers {
         self.gpu.device == gpu.device
     }
     /// Brings everything to a moment and gives what is there.
-    pub fn go(&mut self, plan: &Arc<Plan>, to: Moment) -> Vec<Points> {
+    pub fn go(&mut self, plan: &Arc<Plan>, to: Moment) -> (Vec<Points>, Vec<Lines>) {
         if self.plan.as_ref().is_none_or(|p| !Arc::ptr_eq(p, plan)) {
             self.plan = Some(Arc::clone(plan));
+            self.bolts.prepare(plan);
             // As if it had been played like this from the beginning. Where that is too much
             // at once, those that are there play on, and only new ones are as the edit says.
             if self.sparks.seek(plan, to.step) {
@@ -125,7 +128,8 @@ impl Solvers {
         while self.sparks.next() < to.step {
             self.sparks.step(plan);
         }
-        self.sparks.points().collect()
+        self.bolts.go(plan, to.step);
+        (self.sparks.points().collect(), self.bolts.lines().collect())
     }
 }
 

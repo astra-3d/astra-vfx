@@ -11,6 +11,13 @@ struct Look {
     mask: u32,
     colors: array<vec4<f32>, 64>,
 }
+// A straight part of a line.
+struct Piece {
+    a: vec3<f32>,
+    width: f32,
+    b: vec3<f32>,
+    glow: u32,
+}
 struct Spark {
     place: vec3<f32>,
     age: f32,
@@ -19,6 +26,7 @@ struct Spark {
 }
 @group(0) @binding(0) var<uniform> look: Look;
 @group(0) @binding(1) var<storage, read> sparks: array<Spark>;
+@group(0) @binding(3) var<storage, read> pieces: array<Piece>;
 
 struct Streak {
     @builtin(position) at: vec4<f32>,
@@ -83,6 +91,51 @@ fn streak_fragment(in: Streak) -> @location(0) vec4<f32> {
     // The trail gets darker to its end.
     let left = 1. - along / max(in.long, 1.);
     return vec4(in.light * edge * edge * edge * left * left, 1.);
+}
+
+// Where a piece is cut off, so that it does not reach behind the eye.
+fn cut(p: vec3<f32>, other: vec3<f32>, near: f32) -> vec3<f32> {
+    if p.z >= near {
+        return p;
+    }
+    return mix(other, p, (other.z - near) / (other.z - p.z));
+}
+@vertex
+fn line_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Streak {
+    let l = pieces[n];
+    let nowhere = Streak(vec4(0., 0., 2., 1.), vec3(0.), vec2(0.), 0.);
+    let near = look.forward.w * 1e-3;
+    var a = seen(l.a);
+    var b = seen(l.b);
+    if l.width <= 0. || max(a.z, b.z) <= near {
+        return nowhere;
+    }
+    a = cut(a, b, near);
+    b = cut(b, a, near);
+    let scale = look.up.w / look.position.w;
+    let p = a.xy / a.z * scale;
+    let q = b.xy / b.z * scale;
+    let real = l.width / (a.z + b.z) * scale;
+    let radius = max(real, 0.75);
+    let back = p - q;
+    let far = length(back);
+    let along = select(vec2(1., 0.), back / max(far, 1e-6), far > 1e-4);
+    let across = vec2(-along.y, along.x);
+    let long = far / radius;
+    let spot = vec2(select(2., -long - 2., i >= 2u), f32(i & 1u) * 4. - 2.);
+    let at = p + (along * spot.x + across * spot.y) * radius;
+    let glow = unpack2x16float(l.glow);
+    let color = look.colors[u32(clamp(glow.x, 0., 1.) * 63. + 0.5)].rgb;
+    let wide = vec2(look.position.w / look.right.w, 1.);
+    return Streak(vec4(at * wide / look.up.w, 0., 1.), color * glow.y * real / radius * 24., spot, long);
+}
+// Each end fades in just as the next piece fades out there. So pieces add up to one even line,
+// without knots where they meet.
+@fragment
+fn line_fragment(in: Streak) -> @location(0) vec4<f32> {
+    let along = smoothstep(-2., 2., in.spot.x + in.long) - smoothstep(-2., 2., in.spot.x);
+    let edge = max(1. - in.spot.y * in.spot.y * 0.25, 0.);
+    return vec4(in.light * along * edge * edge * edge, 1.);
 }
 
 @group(0) @binding(0) var image: texture_2d<f32>;

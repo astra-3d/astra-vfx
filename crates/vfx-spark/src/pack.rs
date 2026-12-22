@@ -124,7 +124,7 @@ pub fn pack(particles: &Particles, fresh: u32, count: u32) -> Packed {
     }
 }
 
-fn body(b: &Body) -> PackedBody {
+pub fn body(b: &Body) -> PackedBody {
     PackedBody {
         place: b.place.into(),
         form: match b.form {
