@@ -146,7 +146,7 @@ fn fireball() -> Effect {
         Kind::Gas,
         "Fire",
         [470., 0.],
-        &[("cell", 0.02), ("spread", 8.), ("swirl", 0.6)],
+        &[("spread", 7.), ("swirl", 0.6), ("fade", 0.4), ("cool", 1.)],
     );
     let sparks = b.node(
         Kind::Particles,

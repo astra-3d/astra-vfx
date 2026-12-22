@@ -5,12 +5,14 @@
 
 mod body;
 mod force;
+mod gas;
 mod pack;
 mod plan;
 mod strike;
 
 pub use body::{Body, Form, standing};
 pub use force::{Force, Push};
+pub use gas::{BLOCK, Feed, Gas, GasRoom, MOST_BLOCKS, SPACE};
 pub use glam::{EulerRot, Quat, Vec3};
 pub use pack::{BODIES, FORCES, PackedBody, PackedForce};
 pub use plan::{Frame, MOST_PARTICLES, Particles, Plan, Room, STEP, Source};

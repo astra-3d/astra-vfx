@@ -5,7 +5,7 @@ use crate::hands::hands;
 use crate::look;
 use crate::player::{Moment, Solvers};
 use astra::layout::{Extent, SizeHint};
-use astra::reactive::untrack;
+use astra::reactive::{signal, untrack};
 use astra::render::GpuFrame;
 use astra::render::{GpuContext, Renderer, wgpu};
 use astra::ui::{ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Ui, Widget};
@@ -15,8 +15,9 @@ use astra::{Color, FileDialogMode, FileDialogRequest, Size};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use vfx_draw::{Eye, Glow, Line, Stage, Target, Vec3, outline};
+use vfx_draw::{Eye, Glow, Line, Shown, Stage, Target, Vec3, outline};
 use vfx_gpu::Gpu;
 use vfx_model::Kind;
 use vfx_plan::Plan;
@@ -26,11 +27,16 @@ struct Scene {
     lines: Vec<Line>,
     plan: Arc<Plan>,
     moment: Moment,
+    playing: bool,
+    exact: bool,
+    /// Goes on while smoke is on its way to the moment.
+    round: u32,
     floor: bool,
 }
 impl PartialEq for Scene {
     fn eq(&self, o: &Self) -> bool {
         let same = Arc::ptr_eq(&self.plan, &o.plan) && self.moment == o.moment;
+        let same = same && self.round == o.round;
         same && self.floor == o.floor && self.eye == o.eye && self.lines == o.lines
     }
 }
@@ -144,6 +150,7 @@ pub fn picture(cx: &mut EventCx<'_>, document: Document) {
         // Another window's worth of everything, so that this one is not disturbed.
         let copy = Document::new((*document.effect()).clone(), None);
         copy.player.playing.set(false);
+        copy.player.exact.set(true);
         copy.player.moment.set(document.player.moment.get());
         copy.eye.set(document.eye.get());
         copy.layout.floor.set(document.layout.floor.get());
@@ -204,11 +211,15 @@ pub fn view(document: Document) -> Element {
 /// The picture itself.
 fn stage(document: Document) -> Element {
     let mut drawing: Option<Drawing> = None;
+    let round = signal(0_u32);
+    let is_behind = Arc::new(AtomicBool::new(false));
+    let is_waiting = Arc::clone(&is_behind);
     let view = Viewport::new(
         "3D view",
         move |cx| {
             let player = document.player;
-            if player.moves() {
+            // Standing still, one more frame tells whether smoke has got there.
+            if player.moves() || player.plan.with(|p| !p.gas.is_empty()) {
                 cx.request_animation();
             }
             let moment = player.moment.get();
@@ -217,6 +228,9 @@ fn stage(document: Document) -> Element {
                 lines: shapes(document, moment.step),
                 plan: player.plan.get(),
                 moment,
+                playing: player.playing.get(),
+                exact: player.exact.get(),
+                round: round.get(),
                 floor: document.layout.floor.get(),
             }
         },
@@ -240,11 +254,19 @@ fn stage(document: Document) -> Element {
             };
             let colors = [look::CANVAS, floor].map(plain);
             if let Some(d) = &mut drawing {
-                let (points, lines) = d.solvers.go(&scene.plan, scene.moment);
+                let r = d
+                    .solvers
+                    .go(&scene.plan, scene.moment, scene.playing, scene.exact);
+                is_behind.store(r.is_behind, Ordering::Relaxed);
                 let (queue, encoder, eye) = (&gpu.queue, frame.encoder, scene.eye);
                 d.stage
                     .draw(queue, encoder, &target, eye, colors, &scene.lines);
-                d.glow.draw(queue, encoder, &target, eye, &points, &lines);
+                let shown = Shown {
+                    points: &r.points,
+                    lines: &r.lines,
+                    volumes: &r.volumes,
+                };
+                d.glow.draw(queue, encoder, &target, eye, shown);
             }
         },
     )
@@ -253,6 +275,9 @@ fn stage(document: Document) -> Element {
             if untrack(|| document.player.moves()) {
                 document.player.tick(*elapsed);
                 // Also when no step was due, or it would stand still until the next event.
+                cx.request_animation();
+            } else if is_waiting.load(Ordering::Relaxed) {
+                round.update(|r| *r = r.wrapping_add(1));
                 cx.request_animation();
             }
             return Propagation::Stop;
@@ -290,7 +315,7 @@ mod tests {
             let step = document.player.moment.get_untracked().step;
             assert!((85..=90).contains(&step), "{rate}: {step}");
             // Beyond its end it starts over.
-            watch(&mut ui, 1.5, 1.5, rate);
+            watch(&mut ui, 1.5, 2.5, rate);
             assert_eq!(document.player.moment.get_untracked().run, 1, "{rate}");
         }
     }

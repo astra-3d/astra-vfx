@@ -3,7 +3,8 @@
 use astra::reactive::{Signal, batch, signal};
 use std::sync::Arc;
 use std::time::Duration;
-use vfx_gpu::{Gpu, Lines, Points};
+use vfx_flow::Flow;
+use vfx_gpu::{Gpu, Lines, Points, Volume};
 use vfx_model::Effect;
 use vfx_plan::{Plan, STEP};
 use vfx_spark::{Bolts, Sparks};
@@ -13,6 +14,9 @@ use vfx_spark::{Bolts, Sparks};
 const CATCH_UP: u32 = 3;
 /// From here on, jumping is cheaper than playing all steps between.
 const FAR: u32 = 12;
+/// Smoke has to go through all steps, however far a jump was. So many are done in a frame, and
+/// the view shows how it gets there.
+const AT_ONCE: u32 = 5;
 
 /// A moment of the effect.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +37,8 @@ pub struct Player {
     pub looping: Signal<bool>,
     /// Seconds of the effect in a second.
     pub speed: Signal<f32>,
+    /// Whether every frame shows its moment to the end, however long that takes. For pictures.
+    pub exact: Signal<bool>,
 }
 impl Player {
     pub fn new(effect: &Effect) -> Self {
@@ -43,6 +49,7 @@ impl Player {
             clock: signal(None),
             looping: signal(true),
             speed: signal(1.),
+            exact: signal(false),
         }
     }
     /// Plays on with another effect, so that an edit shows at once.
@@ -133,30 +140,58 @@ impl Player {
     }
 }
 
+/// What there is at a moment.
+pub struct Results {
+    pub points: Vec<Points>,
+    pub lines: Vec<Lines>,
+    pub volumes: Vec<Volume>,
+    /// Whether smoke is still on its way there.
+    pub is_behind: bool,
+}
+
 /// The solvers, which live on the graphics card.
 pub struct Solvers {
     gpu: Gpu,
     sparks: Sparks,
     bolts: Bolts,
+    flow: Flow,
     plan: Option<Arc<Plan>>,
     run: u32,
+    /// The run that the smoke belongs to.
+    smoke: u32,
 }
 impl Solvers {
     pub fn new(gpu: Gpu) -> Self {
         Self {
             sparks: Sparks::new(&gpu),
             bolts: Bolts::new(&gpu),
+            flow: Flow::new(&gpu),
             gpu,
             plan: None,
             run: 0,
+            smoke: 0,
         }
     }
     pub fn is_on(&self, gpu: &Gpu) -> bool {
         self.gpu.device == gpu.device
     }
-    /// Brings everything to a moment and gives what is there.
-    pub fn go(&mut self, plan: &Arc<Plan>, to: Moment) -> (Vec<Points>, Vec<Lines>) {
-        if self.plan.as_ref().is_none_or(|p| !Arc::ptr_eq(p, plan)) {
+    /// Brings everything to a moment and gives what is there. Where a frame has to be `exact`,
+    /// it takes as long as it takes.
+    pub fn go(&mut self, plan: &Arc<Plan>, to: Moment, playing: bool, exact: bool) -> Results {
+        let edited = self.plan.as_ref().is_none_or(|p| !Arc::ptr_eq(p, plan));
+        // While it plays, smoke goes on as the edit says. When it stands still, one wants to see
+        // what the edit would have led to.
+        let again = edited && (!self.flow.prepare(plan) || !playing);
+        if again || to.run != self.smoke || to.step < self.flow.next() {
+            self.flow.restart();
+            self.smoke = to.run;
+        }
+        self.flow.skip(to.step);
+        let due = to.step - self.flow.next();
+        for _ in 0..if exact { due } else { due.min(AT_ONCE) } {
+            self.flow.step(plan);
+        }
+        if edited {
             self.plan = Some(Arc::clone(plan));
             self.bolts.prepare(plan);
             // As if it had been played like this from the beginning. Where that is too much
@@ -176,7 +211,12 @@ impl Solvers {
             self.sparks.step(plan);
         }
         self.bolts.go(plan, to.step);
-        (self.sparks.points().collect(), self.bolts.lines().collect())
+        Results {
+            points: self.sparks.points().collect(),
+            lines: self.bolts.lines().collect(),
+            volumes: self.flow.volumes().collect(),
+            is_behind: self.flow.next() < to.step,
+        }
     }
 }
 
@@ -222,6 +262,44 @@ mod tests {
             player.tick(Duration::from_secs(5) + Duration::from_secs(1) * i / 60);
         }
         assert!((14..=15).contains(&step()), "{}", step());
+    }
+    /// Where the smoke is when it was asked for step 40 all at once, and what that costs.
+    #[test]
+    fn smoke_catches_up_and_edits_show() {
+        let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
+        let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
+        let mut effect = (fireball.effect)();
+        let plan = Arc::new(Plan::new(&effect));
+        let mut solvers = Solvers::new(gpu.clone());
+        let to = |step| Moment { run: 0, step };
+        let mut rounds = 1;
+        while solvers.go(&plan, to(12), false, false).is_behind {
+            rounds += 1;
+        }
+        assert_eq!(rounds, 12_u32.div_ceil(AT_ONCE));
+        let seen = |s: &Solvers| {
+            let mut words = gpu.read(&s.flow.volumes().next().unwrap().matter).unwrap();
+            // Beyond the blocks that are there lies what was left from other steps.
+            words.truncate(s.flow.filled().unwrap()[0][0] as usize * 1024);
+            words
+        };
+        let slow = seen(&solvers);
+        // The same comes out at once, and after having been elsewhere.
+        assert!(!solvers.go(&plan, to(5), false, true).is_behind);
+        assert!(!solvers.go(&plan, to(12), false, true).is_behind);
+        assert!(slow == seen(&solvers));
+        // Standing still, an edit begins again. While it plays, smoke goes on from where it is.
+        let fire = effect
+            .nodes()
+            .iter()
+            .find(|n| n.kind() == vfx_model::Kind::Gas);
+        let fire = fire.unwrap().id();
+        effect
+            .set(fire, "rise", vfx_model::Value::Number(5.))
+            .unwrap();
+        let edited = Arc::new(Plan::new(&effect));
+        assert!(!solvers.go(&edited, to(13), true, false).is_behind);
+        assert!(solvers.go(&plan, to(13), false, false).is_behind);
     }
     #[test]
     fn a_burst_starts_over_and_a_long_wait_is_not_made_up_for() {

@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use glam::Vec3;
 use vfx_model::{Curve, Effect, Gradient, Kind, Node, NodeId, Numbers};
 
-use crate::{Body, Bolt, Force, Strike};
+use crate::{Body, Bolt, Force, Gas, GasRoom, Strike};
 
 /// Seconds from one step to the next.
 pub const STEP: f32 = 1. / 60.;
@@ -13,6 +13,8 @@ pub const MOST_PARTICLES: u32 = 1 << 22;
 const AHEAD: u32 = 20 * 60;
 /// The longest that an effect plays before it starts over.
 const LONGEST: f32 = 60.;
+/// The longest that an effect waits for smoke after its burst, in seconds.
+const SMOKE: f32 = 3.;
 /// Colours that a gradient is sampled at.
 const COLORS: u8 = 64;
 
@@ -57,6 +59,8 @@ pub struct Frame {
     pub time: f32,
     /// One for each node of [`Plan::particles`], in the same order.
     pub particles: Vec<Particles>,
+    /// One for each of [`Plan::gas`], in the same order.
+    pub gas: Vec<Gas>,
 }
 
 /// What stays the same for a *Particles* node while the effect plays.
@@ -80,6 +84,8 @@ pub struct Plan {
     pub particles: Vec<Room>,
     /// The *Lightning* nodes that are on.
     pub bolts: Vec<Bolt>,
+    /// The *Gas* nodes that are on.
+    pub gas: Vec<GasRoom>,
 }
 impl Plan {
     /// Looks through the whole effect once.
@@ -90,6 +96,7 @@ impl Plan {
             steps: length(effect).map(|s| libm::ceilf(s / STEP) as u32),
             particles: Vec::new(),
             bolts: Bolt::all(effect),
+            gas: GasRoom::all(effect),
         };
         let mut rooms: Vec<_> = on(effect, Kind::Particles)
             .map(|n| (n, Window::default()))
@@ -127,7 +134,7 @@ impl Plan {
     /// Whether there is anything that changes as time goes on.
     #[must_use]
     pub fn moves(&self) -> bool {
-        !(self.particles.is_empty() && self.bolts.is_empty())
+        !(self.particles.is_empty() && self.bolts.is_empty() && self.gas.is_empty())
     }
     /// The strikes that begin in a step, for one of [`Self::bolts`].
     #[must_use]
@@ -165,6 +172,9 @@ impl Plan {
         Frame {
             time,
             particles: particles.collect(),
+            gas: on(effect, Kind::Gas)
+                .map(|n| Gas::new(effect, n, &numbers))
+                .collect(),
         }
     }
     /// The lowest and highest corner of where most of it happens, for looking at it: all
@@ -183,12 +193,23 @@ impl Plan {
             .map(flight)
             .fold(0., f32::max);
         let boxes = self.bodies(0).into_iter().map(|(_, b)| {
-            // Half the size of the box around it, however it is turned.
-            let half = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| (b.turn * (v * b.half)).abs());
-            let half = half.into_iter().sum::<Vec3>() + far;
-            [b.place - half, b.place + half]
+            let [low, high] = b.bounds();
+            [low - far, high + far]
         });
-        boxes.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+        // What is hot rises, and spreads on its way.
+        let gas = self.frame(0).gas;
+        let hot = gas.iter().filter(|g| g.rise > 0.).flat_map(|g| &g.feeds);
+        let hot = hot.filter(|f| f.heat > 0.).flat_map(|f| &f.bodies);
+        let plumes = hot.map(|b| {
+            let [low, high] = b.bounds();
+            let size = (high - low).max_element();
+            [
+                low - size.min(5.),
+                high + Vec3::new(1., 5., 1.) * size.min(5.),
+            ]
+        });
+        let all = boxes.chain(plumes);
+        all.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
     }
     /// All shapes that are on, at a step.
     #[must_use]
@@ -241,7 +262,7 @@ pub fn on(effect: &Effect, kind: Kind) -> impl Iterator<Item = &Node> {
     (effect.nodes().iter()).filter(move |n| n.kind() == kind && !n.off)
 }
 /// The nodes that are on and lead to an input.
-fn linked<'e>(effect: &'e Effect, id: NodeId, key: &str) -> impl Iterator<Item = &'e Node> {
+pub fn linked<'e>(effect: &'e Effect, id: NodeId, key: &str) -> impl Iterator<Item = &'e Node> {
     let nodes = effect.links_to(id, key).map(|l| l.from.0);
     let nodes: Vec<_> = nodes.collect();
     nodes
@@ -303,6 +324,12 @@ fn length(effect: &Effect) -> Option<f32> {
     let life = on(effect, Kind::Particles)
         .chain(on(effect, Kind::Lightning))
         .map(|n| sum(n, &["life"]));
+    // Smoke has no end, but after a while little of it is left.
+    let smoke = on(effect, Kind::Gas).map(|n| {
+        let fade = sum(n, &["fade"]).max(0.01);
+        (1. / fade).clamp(1., SMOKE)
+    });
+    let life = life.chain(smoke);
     Some((burst + life.fold(0., f32::max)).clamp(0.5, LONGEST))
 }
 
@@ -346,8 +373,8 @@ mod tests {
     fn a_burst_ends_when_the_last_spark_is_gone() {
         let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
         let plan = Plan::new(&(fireball.effect)());
-        // 0.1 + 0.15 + 0.5 seconds, and the life of 1.4.
-        assert_eq!(plan.steps, Some(129));
+        // 0.1 + 0.15 + 0.5 seconds, and the 2.5 of smoke that fades by 0.4, as sparks have 1.4.
+        assert_eq!(plan.steps, Some(195));
         let sparks = &plan.frame(6).particles[0];
         assert!(sparks.sources[0].skin && sparks.sources[0].count > 50);
         assert_eq!(sparks.forces.len(), 1);

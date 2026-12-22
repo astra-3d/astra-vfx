@@ -36,3 +36,32 @@ pub struct Lines {
     /// beginning. At most 64.
     pub colors: Vec<[f32; 4]>,
 }
+
+/// Smoke and fire on the graphics card, as solvers give them to drawing and exports.
+///
+/// Space has 64 blocks along each side, and a block 8 cells. The map has a number for every
+/// block, with X first and Z last: 0 where there is nothing, or one more than its place among
+/// the blocks that are there.
+#[derive(Clone, Debug)]
+pub struct Volume {
+    /// The map.
+    pub map: wgpu::Buffer,
+    /// The number in the map for each block that is there.
+    pub places: wgpu::Buffer,
+    /// Two words for each cell of each block, with four floats of 16 bits: smoke, heat, fuel
+    /// and flame.
+    pub matter: wgpu::Buffer,
+    /// How many groups of 256 it takes for 64 parts of each block that is there, as three
+    /// numbers from this one on.
+    pub groups: (wgpu::Buffer, u64),
+    /// The most blocks that there can be.
+    pub blocks: u32,
+    /// The size of a cell in metres.
+    pub cell: f32,
+    /// The lowest corner of the space in metres.
+    pub origin: [f32; 3],
+    /// Linear light that smoke reflects, from none to a lot of it. At most 64.
+    pub smoke: Vec<[f32; 4]>,
+    /// Linear light that fire gives, from cold to hot. At most 64.
+    pub fire: Vec<[f32; 4]>,
+}

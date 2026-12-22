@@ -2,7 +2,7 @@
 
 We learn from published research and design our own algorithms. So this list is for ideas, comparisons and tests, not a list of what gets copied. Source code that comes with a paper is not read unless its licence is MIT, Apache-2.0, BSD or similar.
 
-The entries were checked against the registry of papers (Crossref) on 23 December 2026, except where noted. **None of them has been worked through yet**; that happens in the step that needs it, and what we took and what we do differently is then written into [decisions.md](decisions.md).
+The entries were checked against the registry of papers (Crossref) on 23 December 2026, except where noted. **None of them has been worked through line by line yet**; so far we used what is generally known of them. That happens in the step that needs it, and what we took and what we do differently is then written into [decisions.md](decisions.md).
 
 | For | Paper | Question it helps with |
 |---|---|---|

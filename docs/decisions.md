@@ -40,3 +40,10 @@
 | 2026-12-23 | A note is a kind of node without pins. | Selecting, moving, copying, undoing and saving work without code of their own. |
 | 2026-12-23 | What is not saved is written to a folder of the program after 0.7 s without changes, one place for each open window. | Astra closes a window without asking the program, and crashes do not ask either. |
 | 2026-12-23 | The clipboard has nodes as the text of a file. | It works between windows, and is checked like a file. |
+| 2026-12-23 | Coarser grids for the pressure are the same blocks with 4, 2 and 1 cells along each side, and then small grids of the whole space. | That coarser grids help is long known (multigrid; McAdams, Sifakis and Teran 2010 for fluids). Ours needs no map or list of its own for any level: the one map serves all of them. |
+| 2026-12-23 | One round over these grids in a step, from the pressure of the step before. | Two rounds leak seven to nine times less, but one already leaves only 0.1 % of the highest speed, and saves about a fifth of the whole step. |
+| 2026-12-23 | Moving takes back the blur of reading between cells: f (1 - f) / 2 of the second difference along each axis, kept between the values around it. | *Stable fluids* (Stam 1999) reads back along the flow, and blurs. Usual corrections move everything back and forth again. The blur is known beforehand, so three more reads are enough. *Swirl* takes back a little more than was lost. |
+| 2026-12-23 | Sources are uneven, by smooth random numbers from the seed. | A perfectly even source makes a perfectly round cloud, which nothing in nature is. |
+| 2026-12-23 | Soot glows with the colours of fire while it burns, and reflects light only after that. | Drawn as two things on top of each other, grey smoke hid the flames. |
+| 2026-12-23 | Forces push air only where there is smoke, heat or fuel. | Gravity would otherwise make a wind that blows everything down. |
+| 2026-12-23 | Smoke is drawn at half the size, with a start of its own for each pixel. | It is soft, so it hardly shows, and there are a quarter of the pixels. |

@@ -90,7 +90,7 @@ fn streak_fragment(in: Streak) -> @location(0) vec4<f32> {
     let edge = max(1. - dot(off, off) * 0.25, 0.);
     // The trail gets darker to its end.
     let left = 1. - along / max(in.long, 1.);
-    return vec4(in.light * edge * edge * edge * left * left, 1.);
+    return vec4(in.light * edge * edge * edge * left * left, 0.);
 }
 
 // Where a piece is cut off, so that it does not reach behind the eye.
@@ -135,7 +135,7 @@ fn line_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
 fn line_fragment(in: Streak) -> @location(0) vec4<f32> {
     let along = smoothstep(-2., 2., in.spot.x + in.long) - smoothstep(-2., 2., in.spot.x);
     let edge = max(1. - in.spot.y * in.spot.y * 0.25, 0.);
-    return vec4(in.light * along * edge * edge * edge, 1.);
+    return vec4(in.light * along * edge * edge * edge, 0.);
 }
 
 @group(0) @binding(0) var image: texture_2d<f32>;
@@ -151,24 +151,28 @@ fn whole_vertex(@builtin(vertex_index) i: u32) -> Whole {
     let uv = vec2(f32(i & 1u) * 2., f32(i >> 1u) * 2.);
     return Whole(vec4(uv.x * 2. - 1., 1. - uv.y * 2., 0., 1.), uv);
 }
-fn four(uv: vec2<f32>, reach: f32) -> vec3<f32> {
+fn four(uv: vec2<f32>, reach: f32) -> vec4<f32> {
     let d = reach / vec2<f32>(textureDimensions(image));
-    return (textureSampleLevel(image, smooth_, uv + d, 0.).rgb
-        + textureSampleLevel(image, smooth_, uv - d, 0.).rgb
-        + textureSampleLevel(image, smooth_, uv + vec2(d.x, -d.y), 0.).rgb
-        + textureSampleLevel(image, smooth_, uv + vec2(-d.x, d.y), 0.).rgb) * 0.25;
+    return (textureSampleLevel(image, smooth_, uv + d, 0.)
+        + textureSampleLevel(image, smooth_, uv - d, 0.)
+        + textureSampleLevel(image, smooth_, uv + vec2(d.x, -d.y), 0.)
+        + textureSampleLevel(image, smooth_, uv + vec2(-d.x, d.y), 0.)) * 0.25;
 }
 @fragment
 fn smaller(in: Whole) -> @location(0) vec4<f32> {
-    return vec4(four(in.uv, 1.), 1.);
+    let here = four(in.uv, 1.);
+    // Smoke does not shine, however white it is; fire does.
+    let most = max(here.r, max(here.g, here.b));
+    return vec4(here.rgb * mix(1., smoothstep(0.5, 1.5, most), min(here.a, 1.)), 0.);
 }
 @fragment
 fn larger(in: Whole) -> @location(0) vec4<f32> {
-    return vec4(four(in.uv, 0.75), 1.);
+    return four(in.uv, 0.75);
 }
 @fragment
 fn develop(in: Whole) -> @location(0) vec4<f32> {
-    let light = textureSampleLevel(image, smooth_, in.uv, 0.).rgb
+    let here = textureSampleLevel(image, smooth_, in.uv, 0.);
+    let light = here.rgb
         + textureSampleLevel(halo, smooth_, in.uv, 0.).rgb * 0.08;
     // Very bright colours turn white, as in a photo.
     let most = max(light.r, max(light.g, light.b));
@@ -177,6 +181,6 @@ fn develop(in: Whole) -> @location(0) vec4<f32> {
     let low = color * 12.92;
     let high = 1.055 * pow(max(color, vec3(1e-6)), vec3(1. / 2.4)) - 0.055;
     let shown = select(high, low, color <= vec3(0.0031308));
-    // Light covers what lies behind as far as it is bright.
-    return vec4(shown, max(shown.r, max(shown.g, shown.b)));
+    // Light covers what lies behind as far as it is bright, and smoke as far as it is dense.
+    return vec4(shown, max(min(here.a, 1.), max(shown.r, max(shown.g, shown.b))));
 }

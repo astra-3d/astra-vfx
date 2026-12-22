@@ -54,6 +54,13 @@ impl Body {
             turn: turn(numbers, node.id()),
         })
     }
+    /// The lowest and highest corner of a box around it, however it is turned.
+    #[must_use]
+    pub fn bounds(&self) -> [Vec3; 2] {
+        let half = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| (self.turn * (v * self.half)).abs());
+        let half = half.into_iter().sum::<Vec3>();
+        [self.place - half, self.place + half]
+    }
 }
 
 pub fn three(numbers: &Numbers, id: NodeId, keys: [&str; 3]) -> Vec3 {

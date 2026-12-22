@@ -1,6 +1,6 @@
 //! Draws small pictures and looks at their pixels.
-use vfx_draw::{Eye, Glow, Line, Stage, Target, Vec3};
-use vfx_gpu::{Gpu, Lines, Points};
+use vfx_draw::{Eye, Glow, Line, Shown, Stage, Target, Vec3};
+use vfx_gpu::{Gpu, Lines, Points, Volume};
 
 /// A multiple of 64, so rows have no gaps when they are copied.
 const SIDE: u32 = 128;
@@ -11,6 +11,16 @@ fn picture(eye: Eye, lines: &[Line], sparks: &[[f32; 8]]) -> Vec<[u8; 4]> {
 }
 /// And with white pieces of lines: one end, the width, the other end, and how they glow.
 fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -> Vec<[u8; 4]> {
+    all(eye, lines, sparks, pieces, None)
+}
+/// And with a block of 8 × 8 × 8 m around the middle, evenly full of smoke and flame.
+fn all(
+    eye: Eye,
+    lines: &[Line],
+    sparks: &[[f32; 8]],
+    pieces: &[[f32; 8]],
+    fog: Option<[f32; 2]>,
+) -> Vec<[u8; 4]> {
     let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let size = wgpu::Extent3d {
@@ -49,8 +59,12 @@ fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -
             trail: 0.5,
             colors: vec![[1.; 4]; 64],
         };
+        let shown = Shown {
+            points: &[points],
+            ..Default::default()
+        };
         let mut glow = Glow::new(&gpu.device, format);
-        glow.draw(&gpu.queue, &mut encoder, &target, eye, &[points], &[]);
+        glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
     }
     if !pieces.is_empty() {
         let words: Vec<u32> = pieces.as_flattened().iter().map(|v| v.to_bits()).collect();
@@ -59,8 +73,40 @@ fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -
             count: pieces.len() as u32,
             colors: vec![[1.; 4]; 64],
         };
+        let shown = Shown {
+            lines: &[lines],
+            ..Default::default()
+        };
         let mut glow = Glow::new(&gpu.device, format);
-        glow.draw(&gpu.queue, &mut encoder, &target, eye, &[], &[lines]);
+        glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
+    }
+    if let Some([smoke, flame]) = fog {
+        let none = wgpu::BufferUsages::empty();
+        let mut map = vec![0; 64 * 64 * 64];
+        let place = 32 + 64 * (32 + 64 * 32);
+        map[place] = 1;
+        let half = |v: f32| u32::from(half_bits(v));
+        let cell = [half(smoke), half(flame) << 16];
+        let volume = Volume {
+            map: gpu.upload("map", &map, none),
+            places: gpu.upload("places", &[place as u32], none),
+            matter: gpu.upload("matter", &cell.repeat(512), none),
+            groups: (
+                gpu.upload("groups", &[1; 3], wgpu::BufferUsages::INDIRECT),
+                0,
+            ),
+            blocks: 1,
+            cell: 1.,
+            origin: [-260.; 3],
+            smoke: vec![[0.5, 0.5, 0.5, 1.]; 64],
+            fire: vec![[1., 0.3, 0., 1.]; 64],
+        };
+        let shown = Shown {
+            volumes: &[volume],
+            ..Default::default()
+        };
+        let mut glow = Glow::new(&gpu.device, format);
+        glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
     }
     let pixels = gpu.buffer("pixels", SIDE * SIDE, wgpu::BufferUsages::empty());
     let copy = wgpu::TexelCopyBufferInfo {
@@ -165,4 +211,30 @@ fn a_line_looks_the_same_in_one_piece_and_in_many() {
     assert!(one.iter().any(|p| p[0] > 120));
     let off = one.iter().zip(&many).map(|(a, b)| a[0].abs_diff(b[0]));
     assert!(off.max().unwrap() <= 3);
+}
+
+/// The bits of 0 or a number from 0.001 to 60 000 as a float of 16 bits.
+fn half_bits(v: f32) -> u16 {
+    if v == 0. {
+        return 0;
+    }
+    ((v.to_bits() >> 13) - ((127 - 15) << 10)) as u16
+}
+#[test]
+fn smoke_hides_what_is_behind_and_fire_glows() {
+    let eye = Eye::framing([Vec3::splat(-6.), Vec3::splat(6.)]);
+    let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
+    let [none, smoke, fire] =
+        [[0., 0.], [1., 0.], [0.2, 1.]].map(|fog| all(eye, &[], &[], &[], Some(fog)));
+    // The background is blue.
+    assert_eq!(none, picture(eye, &[], &[]));
+    let [r, g, b, _] = smoke[middle];
+    assert!(
+        r > 40 && r.abs_diff(g) < 30 && g.abs_diff(b) < 40,
+        "{r} {g} {b}"
+    );
+    let [r, g, b, _] = fire[middle].map(i32::from);
+    assert!(r > 180 && r > g + 20 && g > b + 20, "{r} {g} {b}");
+    // At the corner there is neither.
+    assert!(smoke[0][0] < 10 && smoke[0][2] == 255, "{:?}", smoke[0]);
 }

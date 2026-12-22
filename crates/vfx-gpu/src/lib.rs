@@ -2,7 +2,7 @@
 //!
 //! - [`Scan`] makes running sums, which is how the card counts and gives out places.
 //! - [`Sort`] orders keys, each with a value.
-//! - [`Points`] and [`Lines`] are what solvers give and drawing and exports take.
+//! - [`Points`], [`Lines`] and [`Volume`] are what solvers give and drawing and exports take.
 //! - [`Timer`] tells how long each pass takes.
 //!
 //! How much there is to do is read from a buffer, so the processor never has to know it.
@@ -16,7 +16,7 @@ mod sort;
 mod timer;
 
 pub use device::{Gpu, GpuError};
-pub use results::{Lines, Points};
+pub use results::{Lines, Points, Volume};
 pub use scan::Scan;
 pub use shader::{Kernel, Shader};
 pub use sort::Sort;

@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
-use vfx_gpu::{Lines, Points};
+use vfx_gpu::{Gpu, Lines, Points, Volume};
 
+use crate::fog::Fog;
 use crate::{Eye, Target};
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -21,7 +22,18 @@ struct Look {
     colors: [[f32; 4]; 64],
 }
 
-/// Draws particles and lines that shine, on top of what is there.
+/// What solvers gave, to be drawn.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shown<'a> {
+    /// Particles.
+    pub points: &'a [Points],
+    /// Lightning and other lines.
+    pub lines: &'a [Lines],
+    /// Smoke and fire.
+    pub volumes: &'a [Volume],
+}
+
+/// Draws particles and lines that shine, smoke and fire, on top of what is there.
 pub struct Glow {
     device: wgpu::Device,
     streak: wgpu::RenderPipeline,
@@ -29,6 +41,8 @@ pub struct Glow {
     smaller: wgpu::RenderPipeline,
     larger: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
+    /// Only made once there is smoke, as few effects need it.
+    fog: Option<Fog>,
     sampler: wgpu::Sampler,
     looks: Vec<wgpu::Buffer>,
     pictures: Option<Pictures>,
@@ -42,6 +56,8 @@ struct Pictures {
     down: Vec<wgpu::BindGroup>,
     up: Vec<wgpu::BindGroup>,
     develop: wgpu::BindGroup,
+    /// Smoke at half the size, and reading it.
+    fog: (wgpu::TextureView, wgpu::BindGroup),
 }
 
 impl Glow {
@@ -108,6 +124,7 @@ impl Glow {
             smaller: whole("smaller", LIGHT, None),
             larger: whole("larger", LIGHT, add),
             develop: whole("develop", format, over),
+            fog: None,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("glow"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -120,28 +137,27 @@ impl Glow {
     }
 
     fn pictures(&self, size: [u32; 2]) -> Pictures {
-        let views: Vec<_> = (0..=HALVES)
-            .map(|i| {
-                let [width, height] = size.map(|v| (v >> i).max(1));
-                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("light"),
-                    size: wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: LIGHT,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                });
-                texture.create_view(&Default::default())
-            })
-            .collect();
+        let picture = |i: usize| {
+            let [width, height] = size.map(|v| (v >> i).max(1));
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("light"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: LIGHT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            texture.create_view(&Default::default())
+        };
+        let views: Vec<_> = (0..=HALVES).map(picture).collect();
         let bind = |pipeline: &wgpu::RenderPipeline, views: &[(u32, &wgpu::TextureView)]| {
             let mut entries = vec![wgpu::BindGroupEntry {
                 binding: 2,
@@ -157,6 +173,8 @@ impl Glow {
                 entries: &entries,
             })
         };
+        let fog = picture(1);
+        let fog_data = bind(&self.larger, &[(0, &fog)]);
         let down = views[..HALVES].iter();
         let up = views[1..].iter();
         Pictures {
@@ -165,10 +183,11 @@ impl Glow {
             up: up.map(|v| bind(&self.larger, &[(0, v)])).collect(),
             develop: bind(&self.develop, &[(0, &views[0]), (1, &views[1])]),
             views,
+            fog: (fog, fog_data),
         }
     }
 
-    /// Adds the light of these particles and lines to the target.
+    /// Adds results of solvers to the target.
     ///
     /// Call it once for each submission, as the eye is uploaded with it.
     pub fn draw(
@@ -177,10 +196,14 @@ impl Glow {
         encoder: &mut wgpu::CommandEncoder,
         target: &Target<'_>,
         eye: Eye,
-        points: &[Points],
-        lines: &[Lines],
+        Shown {
+            points,
+            lines,
+            volumes,
+        }: Shown<'_>,
     ) {
-        if points.iter().all(|p| p.count == 0) && lines.iter().all(|l| l.count == 0) {
+        let is_dark = points.iter().all(|p| p.count == 0) && lines.iter().all(|l| l.count == 0);
+        if is_dark && volumes.is_empty() {
             return;
         }
         let size = target.size.map(|v| v.max(1));
@@ -190,6 +213,12 @@ impl Glow {
         let Some(pictures) = &self.pictures else {
             return;
         };
+        if !volumes.is_empty() {
+            let gpu = Gpu::new(self.device.clone(), queue.clone());
+            let fog = self.fog.get_or_insert_with(|| Fog::new(&gpu, LIGHT));
+            let half = size.map(|v| (v / 2).max(1));
+            fog.draw(&gpu, encoder, &pictures.fog.0, half, eye, volumes);
+        }
         while self.looks.len() < points.len() + lines.len() {
             self.looks
                 .push(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -249,7 +278,14 @@ impl Glow {
             .collect();
         let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         {
-            let mut pass = begin(encoder, &pictures.views[0], black);
+            // How opaque the light is, only smoke says.
+            let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+            let mut pass = begin(encoder, &pictures.views[0], clear);
+            if !volumes.is_empty() {
+                pass.set_pipeline(&self.larger);
+                pass.set_bind_group(0, &pictures.fog.1, &[]);
+                pass.draw(0..3, 0..1);
+            }
             for (pipeline, group, count) in &groups {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, group, &[]);

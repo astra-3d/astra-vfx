@@ -213,6 +213,7 @@ fn screenshot(
 ) -> Result<(), String> {
     let document = Document::new(effect, None);
     document.player.show(time);
+    document.player.exact.set(true);
     if let Some(name) = select.filter(|name| !document.select_named(name)) {
         return Err(format!("there is no node {name}"));
     }

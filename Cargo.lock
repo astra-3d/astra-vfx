@@ -358,6 +358,7 @@ dependencies = [
  "astra",
  "png",
  "vfx-draw",
+ "vfx-flow",
  "vfx-gpu",
  "vfx-model",
  "vfx-plan",
@@ -3103,6 +3104,17 @@ dependencies = [
  "bytemuck",
  "glam",
  "vfx-gpu",
+ "vfx-plan",
+ "wgpu",
+]
+
+[[package]]
+name = "vfx-flow"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "vfx-gpu",
+ "vfx-model",
  "vfx-plan",
  "wgpu",
 ]

@@ -102,7 +102,7 @@ An effect has a fixed step, not the time that a frame happened to take, so it lo
 
 The map is **made anew at every step** from what is there now: mark blocks, count them, give out places. Nothing is patched, so nothing can go stale. Old and new map live side by side, and as moving a quantity along the flow reads old places and writes new ones anyway, the move to the new layout comes free.
 
-**One pressure solver** for gas and liquid. It takes most of the time in both, so work on it pays twice. The plan is multigrid over the same flat maps, starting from the pressure of the step before.
+**One pressure solver** for gas and liquid. It takes most of the time in both, so work on it pays twice. It is multigrid over the one flat map: a block has 8, 4, 2 and then 1 cell along each side, and after that few enough are left to store the whole space. It starts from the pressure of the step before. Gas uses it; liquid will.
 
 **Particles to grid.** The usual ways are sorting particles first, or adding with atomics. Adding numbers with a decimal point atomically is missing in DirectX 12 through wgpu, and gives other results with every run, as the order of adding changes them. Whole numbers do not have either problem. So step 5 compares sorting with atomic adding of whole numbers.
 

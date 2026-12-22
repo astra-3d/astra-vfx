@@ -16,6 +16,7 @@ workspace = true
 astra = { git = "https://github.com/astra-3d/astra-gui", features = ["full"] }
 png = "0.18.1"
 vfx-draw.workspace = true
+vfx-flow.workspace = true
 vfx-gpu.workspace = true
 vfx-model.workspace = true
 vfx-plan.workspace = true
