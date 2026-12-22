@@ -3,7 +3,7 @@
 //! ```text
 //! astra-vfx [EFFECT.avfx | --example NAME]     open a window
 //! astra-vfx … --write OUT.avfx                 write the effect to a file, no window
-//! astra-vfx … --screenshot OUT.png [--size 1600x900]
+//! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS]
 //!                                              draw the window into a picture, no window
 //! astra-vfx … --frames N                       open a window, exit after N frames
 //! ```
@@ -12,6 +12,7 @@ mod board;
 mod document;
 mod graph;
 mod look;
+mod player;
 mod view;
 mod window;
 
@@ -28,7 +29,7 @@ use vfx_model::Effect;
 use vfx_model::examples::EXAMPLES;
 
 const USAGE: &str = "usage: astra-vfx [EFFECT.avfx | --example NAME]
-       [--write OUT.avfx | --screenshot OUT.png [--size WxH] | --frames N]";
+       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] | --frames N]";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -38,6 +39,7 @@ struct Args {
     screenshot: Option<PathBuf>,
     size: Option<(u32, u32)>,
     frames: Option<u64>,
+    time: Option<f32>,
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -56,6 +58,12 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 let sound = size.filter(|(w, h)| (1..=8192).contains(w) && (1..=8192).contains(h));
                 found.size =
                     Some(sound.ok_or_else(|| format!("--size expects WIDTHxHEIGHT, got {v}"))?);
+            }
+            "--time" => {
+                let v = value()?;
+                let sound = v.parse().ok().filter(|t| (0. ..=60.).contains(t));
+                found.time =
+                    Some(sound.ok_or_else(|| format!("--time expects 0 to 60 seconds, got {v}"))?);
             }
             "--frames" => {
                 let v = value()?;
@@ -102,7 +110,8 @@ fn run(args: Args) -> Result<(), String> {
         return Ok(());
     }
     if let Some(path) = &args.screenshot {
-        return screenshot(effect, path, args.size.unwrap_or((1600, 900)));
+        let size = args.size.unwrap_or((1600, 900));
+        return screenshot(effect, path, size, args.time.unwrap_or(0.5));
     }
     let options = AppOptions {
         window: WindowOptions {
@@ -137,10 +146,17 @@ fn example(name: &str) -> Result<Effect, String> {
     Ok((found.effect)())
 }
 
-fn screenshot(effect: Effect, path: &Path, (width, height): (u32, u32)) -> Result<(), String> {
+fn screenshot(
+    effect: Effect,
+    path: &Path,
+    (width, height): (u32, u32),
+    time: f32,
+) -> Result<(), String> {
     let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
-    let mut ui = Ui::with_theme(fonts(), theme(), window::root(Document::new(effect, None)));
+    let document = Document::new(effect, None);
+    document.player.show(time);
+    let mut ui = Ui::with_theme(fonts(), theme(), window::root(document));
     ui.set_size(Size::new(width as f32, height as f32));
     ui.frame(Duration::ZERO);
     // Late enough for transitions to end.
@@ -177,6 +193,8 @@ mod tests {
         for bad in [
             "--size 0x4",
             "--size 9",
+            "--time -1",
+            "--time NaN",
             "--frames x",
             "--write",
             "--magic",

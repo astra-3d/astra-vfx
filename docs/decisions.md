@@ -23,3 +23,8 @@
 | 2026-12-23 | `vfx-gpu` uses `wgpu` directly, with `bytemuck` and `pollster`. | It must work without the window, and has to be the same `wgpu` as in Astra to share its device. |
 | 2026-12-23 | `vfx-draw` uses `glam` for points and turns, as Astra Tree does. | Small, without `unsafe` of ours, and known here. |
 | 2026-12-23 | The floor is computed for each pixel; lines are smoothed in their shader. | No mesh for the floor, it has no end, and nothing needs several samples for each pixel. |
+| 2026-12-23 | Particles lie in a ring by number, and the processor knows both of its ends from the plan. | All that start together are dead by the same step, so there is no list of free places, no counting and nothing to read back. The price: a place stays taken for the full life, though particles live for 75 to 100 % of it. |
+| 2026-12-23 | How many start in a step is rounded with multiples of the golden ratio. | Right on average, evenly spread, and a pure function of the step: nothing has to be remembered. |
+| 2026-12-23 | Turbulence is a sum of nine waves that push across their direction, each size bending the next smaller one. | From *Curl-noise* (Bridson 2007) we take the aim: swirls that neither gather nor scatter. It takes the curl of a noise; ours needs no noise and no curl, only nine cosines. The bending lets a little gathering in, which particles do not show. |
+| 2026-12-23 | A gradient is read from 1 at the start of a spark to 0 at its end. | The same colours then fit sparks and fire: hot is 1. |
+| 2026-12-23 | Particles are drawn as light that adds up, in 16-bit floats, with a halo from halved pictures. | Order does not matter, so nothing has to be sorted for sparks. Smoke and dust will need another way. |

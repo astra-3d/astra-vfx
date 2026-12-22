@@ -1,25 +1,14 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use glam::{EulerRot, Quat, Vec3};
-use vfx_model::{Kind, Node};
+use glam::Vec3;
+use vfx_plan::{Body, Form};
 
-/// The lines that show a *Shape*, each from a point to another, in metres. Empty for other
-/// nodes. Numbers that a link drives have the value that was typed.
+/// The lines that show a shape, each from a point to another, in metres.
 #[must_use]
-pub fn outline(node: &Node) -> Vec<[Vec3; 2]> {
-    if node.kind() != Kind::Shape {
-        return Vec::new();
-    }
-    let number = |key: &str| node.number(key).unwrap_or_default();
-    let three = |[x, y, z]: [&str; 3]| Vec3::new(number(x), number(y), number(z));
-    let half = three(["width", "height", "depth"]) / 2.;
-    let place = three(["x", "y", "z"]);
-    let turn = three(["turn_x", "turn_y", "turn_z"]) * (PI / 180.);
-    // X first, then Y, then Z.
-    let turn = Quat::from_euler(EulerRot::ZYX, turn.z, turn.y, turn.x);
-    let mut lines = body(node.choice("form").unwrap_or_default(), half);
+pub fn outline(shape: &Body) -> Vec<[Vec3; 2]> {
+    let mut lines = body(shape.form, shape.half);
     for point in lines.as_flattened_mut() {
-        *point = place + turn * *point;
+        *point = shape.place + shape.turn * *point;
     }
     lines
 }
@@ -35,12 +24,12 @@ fn arc(from: f32, to: f32, point: impl Fn(f32, f32) -> Vec3) -> impl Iterator<It
 }
 
 /// A form with these half sizes, around the origin.
-fn body(form: &str, half: Vec3) -> Vec<[Vec3; 2]> {
+fn body(form: Form, half: Vec3) -> Vec<[Vec3; 2]> {
     let mut out = Vec::new();
     let level = |y: f32| move |cos: f32, sin: f32| Vec3::new(cos * half.x, y, sin * half.z);
     let sides = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|side| side * half);
     match form {
-        "Box" => {
+        Form::Box => {
             for i in 0..8_u8 {
                 let corner = |i: u8| {
                     let sign = |bit| if i & bit == 0 { -1. } else { 1. };
@@ -50,17 +39,17 @@ fn body(form: &str, half: Vec3) -> Vec<[Vec3; 2]> {
                 out.extend(ends.map(|bit| [corner(i), corner(i | bit)]));
             }
         }
-        "Cylinder" | "Cone" => {
+        Form::Cylinder | Form::Cone => {
             let up = Vec3::Y * half.y;
             out.extend(arc(0., TAU, level(-half.y)));
-            if form == "Cylinder" {
+            if form == Form::Cylinder {
                 out.extend(arc(0., TAU, level(half.y)));
                 out.extend(sides.map(|side| [side - up, side + up]));
             } else {
                 out.extend(sides.map(|side| [side - up, up]));
             }
         }
-        "Capsule" => {
+        Form::Capsule => {
             let cap = half.y.min((half.x + half.z) / 2.);
             let straight = half.y - cap;
             for y in [straight, -straight] {
@@ -73,7 +62,7 @@ fn body(form: &str, half: Vec3) -> Vec<[Vec3; 2]> {
                 out.extend(arc(0., PI, move |c, s| -top(c, s)));
             }
         }
-        "Ring" => {
+        Form::Ring => {
             // As thick as it is high, but never thicker than half of it is wide.
             let thick = half.y.min(half.x / 2.).min(half.z / 2.);
             for (out_by, y) in [(0., half.y), (0., -half.y), (thick, 0.), (-thick, 0.)] {
@@ -90,7 +79,7 @@ fn body(form: &str, half: Vec3) -> Vec<[Vec3; 2]> {
             }
         }
         // A ball, from three sides.
-        _ => {
+        Form::Ball => {
             out.extend(arc(0., TAU, level(0.)));
             for side in [Vec3::X * half.x, Vec3::Z * half.z] {
                 let up = Vec3::Y * half.y;
@@ -105,9 +94,16 @@ fn body(form: &str, half: Vec3) -> Vec<[Vec3; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vfx_model::{Effect, Value};
+    use vfx_plan::Quat;
 
-    const FORMS: [&str; 6] = ["Ball", "Box", "Cylinder", "Cone", "Capsule", "Ring"];
+    const FORMS: [Form; 6] = [
+        Form::Ball,
+        Form::Box,
+        Form::Cylinder,
+        Form::Cone,
+        Form::Capsule,
+        Form::Ring,
+    ];
 
     /// The lowest and highest point.
     fn bounds(lines: &[[Vec3; 2]]) -> [Vec3; 2] {
@@ -123,30 +119,19 @@ mod tests {
         let half = Vec3::new(2., 0.5, 3.);
         for form in FORMS {
             let [low, high] = bounds(&body(form, half));
-            assert!(low.abs_diff_eq(-half, 1e-3), "{form} {low}");
-            assert!(high.abs_diff_eq(half, 1e-3), "{form} {high}");
+            assert!(low.abs_diff_eq(-half, 1e-3), "{form:?} {low}");
+            assert!(high.abs_diff_eq(half, 1e-3), "{form:?} {high}");
         }
     }
     #[test]
-    fn the_table_of_nodes_has_these_forms_and_numbers() {
-        let mut effect = Effect::new("Test");
-        let id = effect.add(Kind::Shape, "Shape").unwrap();
-        for form in FORMS {
-            let form = Value::Choice(form.into());
-            effect.set(id, "form", form).unwrap();
-        }
-        // A quarter turn around X, then around Y, moves up to front and then to the right.
-        for (key, value) in [
-            ("height", 8.),
-            ("x", 10.),
-            ("turn_x", 90.),
-            ("turn_y", 90.),
-            ("turn_z", 0.),
-        ] {
-            effect.set(id, key, Value::Number(value)).unwrap();
-        }
-        effect.set(id, "form", Value::Choice("Box".into())).unwrap();
-        let [low, high] = bounds(&outline(effect.node(id).unwrap()));
+    fn a_shape_is_turned_and_then_moved() {
+        let shape = Body {
+            form: Form::Box,
+            half: Vec3::new(0.5, 4., 0.5),
+            place: Vec3::X * 10.,
+            turn: Quat::from_rotation_z(FRAC_PI_2),
+        };
+        let [low, high] = bounds(&outline(&shape));
         assert!(low.abs_diff_eq(Vec3::new(6., -0.5, -0.5), 1e-3), "{low}");
         assert!(high.abs_diff_eq(Vec3::new(14., 0.5, 0.5), 1e-3), "{high}");
     }

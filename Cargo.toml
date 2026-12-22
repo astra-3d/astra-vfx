@@ -22,6 +22,11 @@ all = { level = "warn", priority = -1 }
 vfx-draw = { path = "crates/vfx-draw" }
 vfx-gpu = { path = "crates/vfx-gpu" }
 vfx-model = { path = "crates/vfx-model" }
+vfx-plan = { path = "crates/vfx-plan" }
+vfx-spark = { path = "crates/vfx-spark" }
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.33", default-features = false, features = ["libm", "scalar-math"] }
+wgpu = "31.0.1"
 # Numbers over time have to be the same on every system, and the sine of the standard library
 # is not.
 libm = "0.2.16"

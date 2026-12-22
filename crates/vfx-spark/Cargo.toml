@@ -1,0 +1,22 @@
+[package]
+name = "vfx-spark"
+description = "Particles of Astra VFX on the graphics card"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+vfx-gpu.workspace = true
+vfx-plan.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+vfx-model.workspace = true
+
+[lints]
+workspace = true

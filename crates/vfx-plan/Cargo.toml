@@ -1,0 +1,17 @@
+[package]
+name = "vfx-plan"
+description = "Turns the graph of an effect into what there is to do at a moment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+libm.workspace = true
+vfx-model.workspace = true
+
+[lints]
+workspace = true

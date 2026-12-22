@@ -358,7 +358,10 @@ dependencies = [
  "astra",
  "png",
  "vfx-draw",
+ "vfx-gpu",
  "vfx-model",
+ "vfx-plan",
+ "vfx-spark",
 ]
 
 [[package]]
@@ -3100,7 +3103,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "vfx-gpu",
- "vfx-model",
+ "vfx-plan",
  "wgpu",
 ]
 
@@ -3120,6 +3123,27 @@ dependencies = [
  "libm",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "vfx-plan"
+version = "0.0.0"
+dependencies = [
+ "glam",
+ "libm",
+ "vfx-model",
+]
+
+[[package]]
+name = "vfx-spark"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "vfx-gpu",
+ "vfx-model",
+ "vfx-plan",
+ "wgpu",
 ]
 
 [[package]]

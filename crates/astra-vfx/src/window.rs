@@ -20,7 +20,7 @@ const STATUS: f32 = 26.;
 /// Width of the tab with the name of the panel.
 const TAB: f32 = 142.;
 /// Height of the 3D view at first.
-const VIEW: f32 = 340.;
+const VIEW: f32 = 400.;
 
 /// The panels above the line at the bottom.
 struct Window {
@@ -57,7 +57,7 @@ impl Widget for Panel {
             let dot = Rect::from_xywh(r.x() + 8. + x, r.y() + 8. + y, 2.5, 2.5);
             cx.list().fill_rect(dot, look::WIRE);
         }
-        let title = self.title.get(cx.fonts(), self.name, &look::text(1.12));
+        let title = self.title.get(cx.fonts(), self.name, &look::title(1.));
         let y = (tab.center().y - title.size().height / 2.).round();
         cx.list()
             .text(Point::new(r.x() + 38., y), &title, look::TITLE);
@@ -104,9 +104,9 @@ impl Widget for Window {
     }
 }
 
-/// A button with an icon of the library.
+/// A button with an icon of the library, which can change.
 struct IconButton<F> {
-    icon: Icon,
+    icon: Box<dyn Fn() -> Icon>,
     name: &'static str,
     text: IconText,
     act: F,
@@ -125,7 +125,8 @@ impl<F: FnMut(&mut EventCx<'_>) + 'static> Widget for IconButton<F> {
         if cx.is_pressed() {
             cx.list().fill_rounded_rect(r, 5., look::CANVAS);
         }
-        self.text.paint(cx, self.icon, r.center(), 18., ink);
+        let icon = (self.icon)();
+        self.text.paint(cx, icon, r.center(), 18., ink);
         if cx.shows_focus() {
             let ring = Border::new(1.5, look::SELECTED);
             cx.list().stroke_rounded_rect(r, 5., ring);
@@ -168,8 +169,15 @@ impl<F: FnMut(&mut EventCx<'_>) + 'static> Widget for IconButton<F> {
 }
 
 fn button(icon: Icon, name: &'static str, act: impl FnMut(&mut EventCx<'_>) + 'static) -> Element {
+    changing(move || icon, name, act)
+}
+fn changing(
+    icon: impl Fn() -> Icon + 'static,
+    name: &'static str,
+    act: impl FnMut(&mut EventCx<'_>) + 'static,
+) -> Element {
     Tooltip::new(name).with(IconButton {
-        icon,
+        icon: Box::new(icon),
         name,
         text: IconText::default(),
         act,
@@ -203,10 +211,28 @@ pub fn root(document: Document) -> Element {
         .padding(Insets::symmetric(10., 0.))
         .cross_align(Align::Center)
         .with([Label::new(memo(move || document.status())).into()]);
-    let see_all = button(look::FIT, "Show the whole effect  ·  F", move |_| {
-        document.eye.set(None);
-    });
-    let stage = panel("3D View", view(document), see_all);
+    let player = document.player;
+    let play = move || {
+        if player.playing.get() {
+            look::PAUSE
+        } else {
+            look::PLAY
+        }
+    };
+    let controls = [
+        button(look::RESTART, "From the beginning", move |_| {
+            player.restart()
+        }),
+        changing(play, "Play or pause  ·  Space", move |_| player.toggle()),
+        button(look::FIT, "Show the whole effect  ·  F", move |_| {
+            document.eye.set(None);
+        }),
+    ];
+    let controls = Flex::row()
+        .spacing(4.)
+        .cross_align(Align::Center)
+        .with(controls);
+    let stage = panel("3D View", view(document), controls);
     let graph = Element::new(GraphView::new(document));
     let graph = panel("Node Graph", graph, buttons(document));
     let panels = Splitter::new(Axis::Vertical, signal(VIEW))

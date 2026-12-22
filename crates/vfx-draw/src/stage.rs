@@ -163,16 +163,15 @@ impl Stage {
         [back, grid]: [[f32; 3]; 2],
         lines: &[Line],
     ) {
-        let [width, height] = target.size.map(|v| v.max(1) as f32);
-        let [right, up, forward] = eye.axes();
-        let with = |v: Vec3, w: f32| v.extend(w).to_array();
+        let [position, right, up, forward] = eye.vectors(target.size);
+        let with = |[r, g, b]: [f32; 3]| [r, g, b, 1.];
         let uniforms = Uniforms {
-            position: with(eye.position(), Eye::SPREAD),
-            right: with(right, Eye::SPREAD * width / height),
-            up: with(up, height / 2.),
-            forward: with(forward, eye.distance),
-            back: with(back.into(), 1.),
-            grid: with(grid.into(), 1.),
+            position,
+            right,
+            up,
+            forward,
+            back: with(back),
+            grid: with(grid),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let instances: Vec<Instance> = lines

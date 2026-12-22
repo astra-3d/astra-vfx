@@ -1,0 +1,339 @@
+use std::collections::VecDeque;
+
+use glam::Vec3;
+use vfx_model::{Effect, Gradient, Kind, Node, NodeId, Numbers};
+
+use crate::{Body, Force};
+
+/// Seconds from one step to the next.
+pub const STEP: f32 = 1. / 60.;
+/// The most particles that one node may have. Those that are the oldest go first.
+pub const MOST_PARTICLES: u32 = 1 << 22;
+/// How far to look for the most particles where an effect has no end.
+const AHEAD: u32 = 20 * 60;
+/// The longest that an effect plays before it starts over.
+const LONGEST: f32 = 60.;
+/// Colours that a gradient is sampled at.
+const COLORS: u8 = 64;
+
+/// Where particles start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    /// In any of these. Never empty.
+    pub bodies: Vec<Body>,
+    /// Whether they start on the skin, not inside.
+    pub skin: bool,
+    /// How many start in this step.
+    pub count: u32,
+    /// How fast, outwards, in m/s.
+    pub speed: f32,
+}
+
+/// What a *Particles* node does in one step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Particles {
+    /// The node.
+    pub id: NodeId,
+    /// Where new ones start.
+    pub sources: Vec<Source>,
+    /// What moves them.
+    pub forces: Vec<Force>,
+    /// What is in their way.
+    pub colliders: Vec<Body>,
+    /// How long the longest of them last, in seconds.
+    pub life: f32,
+    /// How large they are, in metres.
+    pub size: f32,
+    /// How long their trails are, in seconds.
+    pub trail: f32,
+    /// The share of speed that is left when they hit something.
+    pub bounce: f32,
+}
+
+/// Everything that is done in one step.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Frame {
+    /// In seconds since the effect began.
+    pub time: f32,
+    /// One for each node of [`Plan::particles`], in the same order.
+    pub particles: Vec<Particles>,
+}
+
+/// What stays the same for a *Particles* node while the effect plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Room {
+    /// The node.
+    pub id: NodeId,
+    /// The most that live at once, rounded up to a power of two.
+    pub capacity: u32,
+    /// Its colours as linear light, from death to birth.
+    pub colors: Vec<[f32; 3]>,
+}
+
+/// An effect that is ready to play.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    effect: Effect,
+    /// How many steps it takes until everything is over. None if it goes on for ever.
+    pub steps: Option<u32>,
+    /// The *Particles* nodes that are on.
+    pub particles: Vec<Room>,
+}
+impl Plan {
+    /// Looks through the whole effect once.
+    #[must_use]
+    pub fn new(effect: &Effect) -> Self {
+        let mut plan = Self {
+            effect: effect.clone(),
+            steps: length(effect).map(|s| libm::ceilf(s / STEP) as u32),
+            particles: Vec::new(),
+        };
+        let mut rooms: Vec<_> = on(effect, Kind::Particles)
+            .map(|n| (n, Window::default()))
+            .collect();
+        if rooms.is_empty() {
+            return plan;
+        }
+        for step in 0..plan.steps.unwrap_or(AHEAD) {
+            let numbers = Numbers::at(effect, step as f32 * STEP);
+            for (node, window) in &mut rooms {
+                let started = sources(effect, node, &numbers, step);
+                let started = started.iter().map(|s| u64::from(s.count)).sum();
+                let life = numbers.get(node.id(), "life").unwrap_or_default();
+                window.add(step, started, life);
+            }
+        }
+        plan.particles = rooms
+            .into_iter()
+            .map(|(node, window)| Room {
+                id: node.id(),
+                capacity: (window.most.min(u64::from(MOST_PARTICLES)) as u32)
+                    .max(256)
+                    .next_power_of_two(),
+                colors: colors(effect, node),
+            })
+            .collect();
+        plan
+    }
+    /// The seed of everything random.
+    #[must_use]
+    pub fn seed(&self) -> u32 {
+        self.effect.seed
+    }
+    /// What to do in a step. Steps can be asked for in any order.
+    #[must_use]
+    pub fn frame(&self, step: u32) -> Frame {
+        let effect = &self.effect;
+        let time = step as f32 * STEP;
+        let numbers = Numbers::at(effect, time);
+        let particles = on(effect, Kind::Particles).map(|node| {
+            let number = |key| numbers.get(node.id(), key).unwrap_or_default();
+            let forces = linked(effect, node.id(), "forces");
+            Particles {
+                id: node.id(),
+                sources: sources(effect, node, &numbers, step),
+                forces: forces
+                    .filter_map(|n| Force::new(n, &numbers, bodies(effect, n, "within", &numbers)))
+                    .collect(),
+                colliders: bodies(effect, node, "colliders", &numbers),
+                life: number("life"),
+                size: number("size"),
+                trail: number("trail"),
+                bounce: number("bounce"),
+            }
+        });
+        Frame {
+            time,
+            particles: particles.collect(),
+        }
+    }
+    /// The lowest and highest corner of where most of it happens, for looking at it: all
+    /// shapes at the beginning, and about as far around them as particles fly.
+    #[must_use]
+    pub fn bounds(&self) -> Option<[Vec3; 2]> {
+        let flight = |p: &Particles| {
+            let speeds = p.sources.iter().map(|s| s.speed.abs());
+            // Few fly in a straight line and to the end.
+            speeds.fold(0., f32::max) * p.life * 0.25
+        };
+        let far = self
+            .frame(0)
+            .particles
+            .iter()
+            .map(flight)
+            .fold(0., f32::max);
+        let boxes = self.bodies(0).into_iter().map(|(_, b)| {
+            // Half the size of the box around it, however it is turned.
+            let half = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| (b.turn * (v * b.half)).abs());
+            let half = half.into_iter().sum::<Vec3>() + far;
+            [b.place - half, b.place + half]
+        });
+        boxes.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+    }
+    /// All shapes that are on, at a step.
+    #[must_use]
+    pub fn bodies(&self, step: u32) -> Vec<(NodeId, Body)> {
+        let numbers = Numbers::at(&self.effect, step as f32 * STEP);
+        let shapes = on(&self.effect, Kind::Shape);
+        shapes
+            .filter_map(|n| Some((n.id(), Body::new(n, &numbers)?)))
+            .collect()
+    }
+}
+
+/// How many live at once, where all that start together die together.
+#[derive(Default)]
+struct Window {
+    /// When they are dead, and how many there are.
+    living: VecDeque<(u32, u64)>,
+    now: u64,
+    most: u64,
+}
+impl Window {
+    fn add(&mut self, step: u32, count: u64, life: f32) {
+        while let Some((_, dead)) = self.living.pop_front_if(|(end, _)| *end <= step) {
+            self.now -= dead;
+        }
+        self.living.push_back((end_of(step, life), count));
+        self.now += count;
+        self.most = self.most.max(self.now);
+    }
+}
+/// The step at which all are dead that start at a step.
+fn end_of(step: u32, life: f32) -> u32 {
+    step + libm::ceilf(life / STEP) as u32 + 1
+}
+impl Particles {
+    /// The step at which all are dead that start at this one.
+    #[must_use]
+    pub fn end(&self, step: u32) -> u32 {
+        end_of(step, self.life)
+    }
+}
+
+fn on(effect: &Effect, kind: Kind) -> impl Iterator<Item = &Node> {
+    (effect.nodes().iter()).filter(move |n| n.kind() == kind && !n.off)
+}
+/// The nodes that are on and lead to an input.
+fn linked<'e>(effect: &'e Effect, id: NodeId, key: &str) -> impl Iterator<Item = &'e Node> {
+    let nodes = effect.links_to(id, key).map(|l| l.from.0);
+    let nodes: Vec<_> = nodes.collect();
+    nodes
+        .into_iter()
+        .filter_map(|id| effect.node(id))
+        .filter(|n| !n.off)
+}
+fn bodies(effect: &Effect, node: &Node, key: &str, numbers: &Numbers) -> Vec<Body> {
+    linked(effect, node.id(), key)
+        .filter_map(|n| Body::new(n, numbers))
+        .collect()
+}
+fn sources(effect: &Effect, node: &Node, numbers: &Numbers, step: u32) -> Vec<Source> {
+    let rate = numbers.get(node.id(), "rate").unwrap_or_default();
+    let sources = linked(effect, node.id(), "sources").filter_map(|n| {
+        let bodies = bodies(effect, n, "shapes", numbers);
+        let number = |key| numbers.get(n.id(), key).unwrap_or_default();
+        (!bodies.is_empty()).then(|| Source {
+            bodies,
+            skin: n.choice("from") == Some("Skin"),
+            count: whole(rate * number("amount") * STEP, step),
+            speed: number("speed"),
+        })
+    });
+    sources.collect()
+}
+/// A whole number that is right on average over the steps, without remembering anything:
+/// adding a multiple of the golden ratio spreads the ones that are rounded up evenly.
+fn whole(count: f32, step: u32) -> u32 {
+    let share = step.wrapping_mul(0x9e37_79b9) as f32 / 4_294_967_296.;
+    libm::floorf(count + share.min(0.999_999)).clamp(0., MOST_PARTICLES as f32) as u32
+}
+fn colors(effect: &Effect, node: &Node) -> Vec<[f32; 3]> {
+    let gradient: Option<Gradient> =
+        linked(effect, node.id(), "color").find_map(|n| n.gradient("colors"));
+    let at = |i: u8| f32::from(i) / f32::from(COLORS - 1);
+    (0..COLORS)
+        .map(|i| gradient.as_ref().map_or([1.; 3], |g| g.at(at(i))))
+        .collect()
+}
+/// How long an effect lasts that begins with a burst, in seconds. Without one it never ends.
+fn length(effect: &Effect) -> Option<f32> {
+    let numbers = Numbers::at(effect, 0.);
+    let sum = |n: &Node, keys: &[&str]| -> f32 {
+        let numbers = keys.iter().filter_map(|key| numbers.get(n.id(), key));
+        numbers.sum()
+    };
+    let burst = on(effect, Kind::Envelope)
+        .map(|n| sum(n, &["start", "rise", "hold", "fall"]))
+        .reduce(f32::max)?;
+    let life = on(effect, Kind::Particles).map(|n| sum(n, &["life"]));
+    Some((burst + life.fold(0., f32::max)).clamp(0.5, LONGEST))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vfx_model::Value;
+    use vfx_model::examples::EXAMPLES;
+
+    fn fountain(rate: f32, life: f32) -> Effect {
+        let mut e = Effect::new("Fountain");
+        let shape = e.add(Kind::Shape, "Shape").unwrap();
+        let source = e.add(Kind::Source, "Source").unwrap();
+        let sparks = e.add(Kind::Particles, "Sparks").unwrap();
+        e.set(sparks, "rate", Value::Number(rate)).unwrap();
+        e.set(sparks, "life", Value::Number(life)).unwrap();
+        e.connect((shape, "shape"), (source, "shapes")).unwrap();
+        e.connect((source, "source"), (sparks, "sources")).unwrap();
+        e
+    }
+
+    #[test]
+    fn as_many_start_as_the_rate_says() {
+        for rate in [7., 100., 12_345.] {
+            let plan = Plan::new(&fountain(rate, 1.));
+            let count = |step| plan.frame(step).particles[0].sources[0].count;
+            let started: u32 = (0..6000).map(count).sum();
+            let off = (started as f32 - rate * 100.).abs();
+            assert!(off <= rate * 0.01 + 2., "{rate}: {started}");
+        }
+    }
+    #[test]
+    fn there_is_room_for_all_that_live() {
+        let plan = Plan::new(&fountain(10_000., 2.));
+        assert_eq!(plan.particles[0].capacity, 32_768);
+        assert_eq!(plan.steps, None);
+        let plan = Plan::new(&fountain(1e7, 600.));
+        assert_eq!(plan.particles[0].capacity, MOST_PARTICLES);
+    }
+    #[test]
+    fn a_burst_ends_when_the_last_spark_is_gone() {
+        let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
+        let plan = Plan::new(&(fireball.effect)());
+        // 0.1 + 0.15 + 0.5 seconds, and the life of 1.4.
+        assert_eq!(plan.steps, Some(129));
+        let sparks = &plan.frame(6).particles[0];
+        assert!(sparks.sources[0].skin && sparks.sources[0].count > 50);
+        assert_eq!(sparks.forces.len(), 1);
+        assert_eq!(plan.frame(100).particles[0].sources[0].count, 0);
+    }
+    #[test]
+    fn bounds_leave_room_for_what_flies() {
+        let mut e = fountain(100., 2.);
+        let at = |e: &Effect| Plan::new(e).bounds().unwrap();
+        assert_eq!(at(&e), [Vec3::splat(-0.5), Vec3::splat(0.5)]);
+        let source = e.nodes()[1].id();
+        e.set(source, "speed", Value::Number(5.)).unwrap();
+        assert_eq!(at(&e), [Vec3::splat(-3.), Vec3::splat(3.)]);
+        assert_eq!(Plan::new(&Effect::new("Empty")).bounds(), None);
+    }
+    #[test]
+    fn what_is_off_is_not_there() {
+        let mut e = fountain(1000., 1.);
+        let ids: Vec<_> = e.nodes().iter().map(Node::id).collect();
+        e.node_mut(ids[0]).unwrap().off = true;
+        assert!(Plan::new(&e).frame(0).particles[0].sources.is_empty());
+        e.node_mut(ids[2]).unwrap().off = true;
+        assert!(Plan::new(&e).particles.is_empty());
+    }
+}

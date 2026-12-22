@@ -73,9 +73,13 @@ impl Kernel {
     }
     /// Runs one group.
     pub fn once(&self, pass: &mut wgpu::ComputePass<'_>, data: &wgpu::BindGroup) {
+        self.times(pass, data, 1);
+    }
+    /// Runs so many groups.
+    pub fn times(&self, pass: &mut wgpu::ComputePass<'_>, data: &wgpu::BindGroup, groups: u32) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, data, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_workgroups(groups, 1, 1);
     }
     /// Runs as many groups as three numbers in a buffer say.
     pub fn run(

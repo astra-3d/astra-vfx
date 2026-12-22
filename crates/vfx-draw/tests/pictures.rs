@@ -1,11 +1,12 @@
 //! Draws small pictures and looks at their pixels.
-use vfx_draw::{Eye, Line, Stage, Target, Vec3};
-use vfx_gpu::Gpu;
+use vfx_draw::{Eye, Glow, Line, Stage, Target, Vec3};
+use vfx_gpu::{Gpu, Points};
 
 /// A multiple of 64, so rows have no gaps when they are copied.
 const SIDE: u32 = 128;
 
-fn picture(eye: Eye, lines: &[Line]) -> Vec<[u8; 4]> {
+/// With one particle of white light for each of these: place, age, speed and life.
+fn picture(eye: Eye, lines: &[Line], sparks: &[[f32; 8]]) -> Vec<[u8; 4]> {
     let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let size = wgpu::Extent3d {
@@ -32,6 +33,21 @@ fn picture(eye: Eye, lines: &[Line]) -> Vec<[u8; 4]> {
     let colors = [[0., 0., 1.], [1.; 3]];
     let mut stage = Stage::new(&gpu.device, format);
     stage.draw(&gpu.queue, &mut encoder, &target, eye, colors, lines);
+    if !sparks.is_empty() {
+        let words: Vec<u32> = sparks.as_flattened().iter().map(|v| v.to_bits()).collect();
+        let none = wgpu::BufferUsages::empty();
+        let points = Points {
+            data: gpu.upload("sparks", &words, none),
+            capacity: sparks.len() as u32,
+            first: 0,
+            count: sparks.len() as u32,
+            size: 0.1,
+            trail: 0.5,
+            colors: vec![[1.; 3]; 64],
+        };
+        let mut glow = Glow::new(&gpu.device, format);
+        glow.draw(&gpu.queue, &mut encoder, &target, eye, &[points]);
+    }
     let pixels = gpu.buffer("pixels", SIDE * SIDE, wgpu::BufferUsages::empty());
     let copy = wgpu::TexelCopyBufferInfo {
         buffer: &pixels,
@@ -62,7 +78,7 @@ fn lines_are_where_the_eye_says() {
             color: green,
         },
     ];
-    let pixels = picture(eye, &lines);
+    let pixels = picture(eye, &lines, &[]);
     let at = |p: Vec3| {
         let [x, y] = eye.project(p, 1.).unwrap().map(|v| f64::from(v) * 64.);
         pixels[(64. - y) as usize * SIDE as usize + (64. + x) as usize]
@@ -86,9 +102,31 @@ fn the_floor_ends_at_the_horizon() {
         distance: 5.,
         target: Vec3::Y,
     };
-    let pixels = picture(eye, &[]);
+    let pixels = picture(eye, &[], &[]);
     let (above, below) = pixels.split_at(pixels.len() * 30 / 100);
     assert!(above.iter().all(|p| *p == [0, 0, 255, 255]));
     let grid = below.iter().filter(|p| p[0] > 60).count();
     assert!(grid > 200 && grid < below.len() / 2, "{grid}");
+}
+
+#[test]
+fn particles_shine_where_they_are_and_leave_a_trail() {
+    let eye = Eye {
+        yaw: 0.,
+        pitch: 0.,
+        distance: 4.,
+        target: Vec3::Y * 50.,
+    };
+    let alive = [0., 50., 0., 1., 2., 0., 0., 2.];
+    let dead = [0., 51., 0., 2., 0., 0., 0., 2.];
+    let pixels = picture(eye, &[], &[alive, dead]);
+    let at = |x: f32, y: f32| {
+        let [x, y] = eye.project(Vec3::new(x, y, 0.), 1.).unwrap();
+        pixels[(64. - y * 64.) as usize * SIDE as usize + (64. + x * 64.) as usize]
+    };
+    assert!(at(0., 50.)[0] > 230, "{:?}", at(0., 50.));
+    // It flies to the right, so its trail of a metre lies at the left.
+    let (left, right) = (at(-0.4, 50.)[0], at(0.4, 50.)[0]);
+    assert!(left > 100 && right < left / 2, "{left} {right}");
+    assert!(at(0., 51.)[0] < 60, "{:?}", at(0., 51.));
 }

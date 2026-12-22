@@ -9,13 +9,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-bytemuck = { version = "1", features = ["derive"] }
-glam = { version = "0.33", default-features = false, features = ["libm"] }
-vfx-model.workspace = true
-wgpu = "31.0.1"
-
-[dev-dependencies]
+bytemuck.workspace = true
+glam.workspace = true
 vfx-gpu.workspace = true
+vfx-plan.workspace = true
+wgpu.workspace = true
 
 [lints]
 workspace = true

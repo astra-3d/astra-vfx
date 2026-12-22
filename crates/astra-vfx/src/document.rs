@@ -1,6 +1,7 @@
 //! The open effect with its history. Every edit goes through it.
 
 use crate::board::{Board, End, new_size};
+use crate::player::Player;
 use astra::canvas::{Camera, Selection};
 use astra::reactive::{Signal, batch, signal};
 use astra::{Point, Rect, Vec2};
@@ -9,6 +10,8 @@ use std::rc::Rc;
 use vfx_draw::Eye;
 use vfx_model::{Effect, EffectError, Kind, Link, NodeId};
 
+/// Solvers that do nothing yet.
+const WAITING: [Kind; 3] = [Kind::Liquid, Kind::Gas, Kind::Lightning];
 /// Steps that can be undone.
 const STEPS: usize = 300;
 /// The largest file that is read, in bytes. The model has the same limit for text.
@@ -54,6 +57,8 @@ pub struct Document {
     pub selection: Signal<Selection>,
     /// Where the 3D view looks from. None sees everything.
     pub eye: Signal<Option<Eye>>,
+    /// What is played, and which moment of it.
+    pub player: Player,
     history: Signal<History>,
     saved: Signal<Rc<Effect>>,
     file: Signal<Option<PathBuf>>,
@@ -66,6 +71,7 @@ impl Document {
         let effect = Rc::new(effect);
         Self {
             board: signal(Rc::new(Board::new(&effect))),
+            player: Player::new(&effect),
             view: signal(None),
             saved: signal(Rc::clone(&effect)),
             effect: signal(effect),
@@ -76,9 +82,6 @@ impl Document {
             file: signal(file),
             note: signal(None),
         }
-    }
-    pub fn effect(self) -> Rc<Effect> {
-        self.effect.get()
     }
     /// What the line at the bottom says.
     pub fn status(self) -> String {
@@ -93,7 +96,15 @@ impl Document {
             "  ·  not saved"
         };
         let name = effect.name();
-        format!("{name}  ·  {nodes} nodes, {links} links{changed}  ·  nothing is simulated yet")
+        let waiting = effect.nodes().iter();
+        let waiting = waiting.filter(|n| !n.off && WAITING.contains(&n.kind()));
+        let waiting: Vec<_> = waiting.map(|n| n.name.as_str()).collect();
+        let waiting = if waiting.is_empty() {
+            String::new()
+        } else {
+            format!("  ·  not simulated yet: {}", waiting.join(", "))
+        };
+        format!("{name}  ·  {nodes} nodes, {links} links{changed}{waiting}")
     }
 
     fn show(self, effect: Rc<Effect>) {
@@ -103,6 +114,7 @@ impl Document {
                 s.retain(|n| effect.node(id(*n)).is_some());
             });
             self.board.set(board);
+            self.player.load(&effect);
             self.effect.set(effect);
             self.note.set(None);
         });

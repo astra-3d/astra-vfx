@@ -151,6 +151,7 @@ Built with Astra GUI, whose device is also the one that computes, so results are
  main.rs       command line, starting the window, pictures of it
  window.rs     the window: panels with their bars, status, shortcuts
  view.rs       the 3D view and its mouse; vfx-draw draws it
+ player.rs     which moment is shown, and the solvers that bring it there
  graph.rs      cards, pins and wires on the canvas of Astra, and the mouse
  board.rs      where cards and wires are, made anew from the effect after an edit
  document.rs   the open effect with undo and its file; every edit goes through it

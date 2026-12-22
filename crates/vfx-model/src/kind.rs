@@ -442,7 +442,7 @@ kinds! {
     Gradient => Row {
         name: "Gradient",
         group: "Values",
-        about: "Colours from 0 to 1: over the life of a spark, or the heat of a flame.",
+        about: "Colours from 0 to 1: a spark begins at 1 and dies at 0, and a flame has them by its heat.",
         inputs: &[],
         outputs: &[out("color", "Color", Carries::Color)],
         properties: &[Property {

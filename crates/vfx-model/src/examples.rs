@@ -139,7 +139,7 @@ fn fireball() -> Effect {
         [230., 0.],
         &[("heat", 2.), ("fuel", 4.), ("speed", 3.)],
     );
-    let embers = b.node(Kind::Source, "Embers", [230., 164.], &[("speed", 8.)]);
+    let embers = b.node(Kind::Source, "Embers", [230., 164.], &[("speed", 6.)]);
     b.choose(embers, "from", "Skin");
     let gravity = b.node(Kind::Push, "Gravity", [230., 414.], &[]);
     let fire = b.node(
@@ -152,7 +152,7 @@ fn fireball() -> Effect {
         Kind::Particles,
         "Sparks",
         [470., 200.],
-        &[("rate", 4000.), ("life", 1.2), ("trail", 0.1)],
+        &[("rate", 900.), ("life", 1.4), ("trail", 0.07)],
     );
     let glow = b.node(Kind::Light, "Glow", [720., 230.], &[("strength", 5.)]);
     let scene = b.node(Kind::Scene, "Scene", [960., 60.], &[]);

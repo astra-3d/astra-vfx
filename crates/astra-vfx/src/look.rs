@@ -78,19 +78,25 @@ pub fn fonts() -> FontSystem {
     fonts.register_font(PHOSPHOR.to_vec());
     fonts
 }
-/// The style of titles and of names of pins, at a zoom.
+/// The style of titles, of panels as well as of cards, at a zoom.
+pub fn title(zoom: f32) -> TextStyle {
+    text(zoom).with_size(14. * zoom)
+}
+/// The style of names of pins, at a zoom.
 pub fn text(zoom: f32) -> TextStyle {
     let body = theme().typography.body;
     body.with_size(13. * zoom)
         .with_weight(FontWeight::new(620.))
 }
-/// The size of a text at full zoom. Every text is measured once.
-pub fn measure(line: &str) -> Size {
+/// The size of the name of a pin, or of a title, at full zoom. Every text is measured once.
+pub fn measure(line: &str, is_title: bool) -> Size {
     thread_local! {
-        static KNOWN: RefCell<(FontSystem, HashMap<String, Size>)> =
-            RefCell::new((fonts(), HashMap::new()));
+        static KNOWN: [RefCell<(FontSystem, HashMap<String, Size>)>; 2] =
+            [(); 2].map(|()| RefCell::new((fonts(), HashMap::new())));
     }
-    KNOWN.with_borrow_mut(|(fonts, known)| {
+    let style = if is_title { title(1.) } else { text(1.) };
+    KNOWN.with(|known| {
+        let (fonts, known) = &mut *known[usize::from(is_title)].borrow_mut();
         if let Some(size) = known.get(line) {
             return *size;
         }
@@ -98,7 +104,7 @@ pub fn measure(line: &str) -> Size {
         if known.len() > 4096 {
             known.clear();
         }
-        let size = TextCache::default().get(fonts, line, &text(1.)).size();
+        let size = TextCache::default().get(fonts, line, &style).size();
         known.insert(line.into(), size);
         size
     })
@@ -189,7 +195,10 @@ pub const fn icon(kind: Kind) -> (Icon, Color) {
 }
 /// The switch on a card.
 pub const POWER: Icon = outline("\u{e3db}");
-/// Buttons of the bar.
+/// Buttons of the bars.
+pub const PLAY: Icon = outline("\u{e3d1}");
+pub const PAUSE: Icon = outline("\u{e39f}");
+pub const RESTART: Icon = outline("\u{e5a5}");
 pub const SEARCH: Icon = outline("\u{e30d}");
 pub const FOCUS: Icon = outline("\u{e1d7}");
 pub const FULL: Icon = outline("\u{ed6f}");

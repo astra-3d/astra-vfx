@@ -38,6 +38,19 @@ impl Eye {
         let right = Vec3::new(cy, 0., -sy);
         [right, right.cross(forward), forward]
     }
+    /// What shaders need for a picture of so many pixels: the place with the spread upwards,
+    /// right with the spread to the right, up with half the height, forward with the distance.
+    pub(crate) fn vectors(self, size: [u32; 2]) -> [[f32; 4]; 4] {
+        let [width, height] = size.map(|v| v.max(1) as f32);
+        let [right, up, forward] = self.axes();
+        [
+            self.position().extend(Self::SPREAD),
+            right.extend(Self::SPREAD * width / height),
+            up.extend(height / 2.),
+            forward.extend(self.distance),
+        ]
+        .map(|v| v.to_array())
+    }
     /// Where the eye is.
     #[must_use]
     pub fn position(self) -> Vec3 {

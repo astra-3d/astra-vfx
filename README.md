@@ -2,7 +2,7 @@
 
 An open-source tool for visual effects, for games and film: liquids, smoke, fire, lightning, particles and spells, in one graph.
 
-**It is at its beginning.** The architecture, the document, the node graph and an empty 3D view stand; **nothing is simulated yet**. [docs/status.md](docs/status.md) says exactly what works.
+**It is at its beginning.** The architecture, the document, the node graph, the 3D view and particles stand; **liquid, smoke, fire and lightning are not simulated yet**. [docs/status.md](docs/status.md) says exactly what works.
 
 ![The 3D view and the node graph with a fireball: fire, sparks and a light from one burst](docs/images/node-graph.png)
 
@@ -35,6 +35,7 @@ cargo run --release -- my.avfx
 | Remove a wire | Right-click it |
 | Move around in the graph, zoom | Middle button or Space and drag, scroll |
 | Turn, move, zoom the 3D view | Drag, Shift and drag, scroll |
+| Play, pause | Space in the 3D view |
 | Undo, redo, save | Ctrl or Cmd with Z, Shift+Z, S |
 
 ## Read on

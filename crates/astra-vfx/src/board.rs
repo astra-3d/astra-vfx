@@ -117,10 +117,10 @@ fn outputs(kind: Kind) -> Vec<Pin> {
 
 fn size(name: &str, inputs: &[Pin], outputs: &[Pin]) -> Size {
     let longest = |pins: &[Pin]| {
-        let widths = pins.iter().map(|p| measure(p.label).width);
+        let widths = pins.iter().map(|p| measure(p.label, false).width);
         widths.fold(0., f32::max)
     };
-    let title = card::NAME + measure(name).width + card::REST;
+    let title = card::NAME + measure(name, true).width + card::REST;
     let rows = longest(inputs) + longest(outputs) + 3. * card::LABEL;
     let count = inputs.len().max(outputs.len()).max(1);
     Size::new(

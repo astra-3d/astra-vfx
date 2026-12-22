@@ -1,19 +1,21 @@
 # Status
 
-As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is done, step 2 has begun.
+As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is done. Of step 2 the part that particles need is there, and step 3 has begun.
 
 ## Works
 
 - **The document** (`vfx-model`). Seventeen kinds of nodes with their pins and settings, listed in [nodes.md](nodes.md); links that are checked, without circles; gradients; waves and envelopes that drive any number; files that are checked when they are read; three examples.
 - **The window** (`astra-vfx`). Shows and edits the graph: add, connect, move, turn off, delete, undo; saves to the file that was opened.
-- **The 3D view**, above the graph: a floor and the outlines of all *Shape* nodes that are on, the selected ones in another colour. Drag to turn, with Shift or another button to move, scroll to zoom, F or a double-click to see everything. A number that a link drives is shown as it was typed.
+- **Particles** (`vfx-plan`, `vfx-spark`): start in or on shapes, fly, are moved by all five forces, hit colliders, have trails and colours, and glow. An effect with an *Envelope* starts over when it ends; others go on. An edit shows while it plays.
+- **The 3D view**, above the graph: the particles, a floor and the outlines of all *Shape* nodes that are on, the selected ones in another colour. Drag to turn, with Shift or another button to move, scroll to zoom, F or a double-click to see everything. Space plays and pauses.
 - **Counting, sorting and timing on the graphics card** (`vfx-gpu`), for up to 33 million elements, with the number of elements read on the card itself. No solver uses it yet.
 - **Without a window**: writing examples to files, and pictures of the window.
 
 ## Not there yet
 
 - Of step 2: the block map and memory pools. Times cannot be measured inside the window, as Astra does not ask for that feature.
-- **No effect is simulated or drawn.** Of the nodes, only *Wave*, *Envelope* and *Gradient* compute something, and nothing shows it. The settings of the others are a first draft: what a solver really needs shows when it is built, and until the first release files may break.
+- **Liquid, Gas and Lightning are not simulated.** *Light*, *Scene* and *Picture Sheet* do nothing either: all particles that are on are drawn, linked to a scene or not. The settings of these nodes are a first draft: what a solver really needs shows when it is built, and until the first release files may break.
+- Particles: they start only from shapes, not from points or lines of others. A trail is a straight streak along the speed, not the way that was flown. Very fast ones can pass through thin colliders. After an edit the effect plays on, so what is seen fits the edit only from the next start.
 - Settings cannot be changed in the window; the panel for them comes with step 3. In a file they can.
 - Opening and saving under another name in the window; copying nodes; names of nodes; notes and groups.
 - The dots beside "Node Graph" are only drawn. Panels cannot be moved yet, only the border between them.
@@ -27,6 +29,16 @@ Apple M4, Metal, middle of 30 rounds: `cargo run --release -p vfx-gpu --example 
 | Running sums | 0.30 ms | 1.21 ms |
 | Sorting by 16 bits, with a value each | 2.15 ms | 7.95 ms |
 | Sorting by 32 bits, with a value each | 4.26 ms | 15.81 ms |
+
+About 1,066,000 living particles, one step: `cargo run --release -p vfx-spark --example measure`.
+
+| | Graphics card | Processor |
+|---|---|---|
+| One force | 0.71 ms | 0.05 ms |
+| Three forces | 0.74 ms | 0.05 ms |
+| Three forces and turbulence | 0.79 ms | 0.05 ms |
+
+Drawing them was not measured.
 
 ## Checked
 

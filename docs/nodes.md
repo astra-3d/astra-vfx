@@ -179,7 +179,7 @@ Thunderbolts, arcs and beams that branch from one shape to another.
 
 ### Gradient
 
-Colours from 0 to 1: over the life of a spark, or the heat of a flame.
+Colours from 0 to 1: a spark begins at 1 and dies at 0, and a flame has them by its heat.
 
 - Gives: Color (Color)
 

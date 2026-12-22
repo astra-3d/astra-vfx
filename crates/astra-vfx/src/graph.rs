@@ -136,7 +136,7 @@ fn draw_card(
         };
         let place = Point::new(r.x() + card::SIDE * z, middle);
         texts.icon.paint(cx, icon, place, card::ICON * z, color);
-        let title = texts.title.get(cx.fonts(), &c.name, &style);
+        let title = texts.title.get(cx.fonts(), &c.name, &look::title(z));
         let y = (middle - title.size().height / 2.).round();
         let ink = if c.off { look::LABEL } else { look::TITLE };
         cx.list()

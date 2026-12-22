@@ -1,0 +1,283 @@
+use bytemuck::{Pod, Zeroable};
+use vfx_gpu::Points;
+
+use crate::{Eye, Target};
+
+const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// How often the picture is halved to spread light.
+const HALVES: usize = 6;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Look {
+    position: [f32; 4],
+    right: [f32; 4],
+    up: [f32; 4],
+    forward: [f32; 4],
+    size: f32,
+    trail: f32,
+    first: u32,
+    mask: u32,
+    colors: [[f32; 4]; 64],
+}
+
+/// Draws particles that shine, on top of what is there.
+pub struct Glow {
+    device: wgpu::Device,
+    streak: wgpu::RenderPipeline,
+    smaller: wgpu::RenderPipeline,
+    larger: wgpu::RenderPipeline,
+    develop: wgpu::RenderPipeline,
+    sampler: wgpu::Sampler,
+    looks: Vec<wgpu::Buffer>,
+    pictures: Option<Pictures>,
+}
+/// Everything that depends on the size of the picture.
+struct Pictures {
+    size: [u32; 2],
+    /// The light itself, then smaller and smaller ones.
+    views: Vec<wgpu::TextureView>,
+    /// Reading each of them, to make the next smaller or the next larger one.
+    down: Vec<wgpu::BindGroup>,
+    up: Vec<wgpu::BindGroup>,
+    develop: wgpu::BindGroup,
+}
+
+impl Glow {
+    /// For pictures of this format, whose colours are written as they are.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::include_wgsl!("glow.wgsl"));
+        let pipeline = |[vertex, fragment]: [&str; 2], topology, format, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fragment),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
+        let part = |dst_factor| wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let blend = |dst_factor| {
+            Some(wgpu::BlendState {
+                color: part(dst_factor),
+                alpha: part(dst_factor),
+            })
+        };
+        let add = blend(wgpu::BlendFactor::One);
+        let over = blend(wgpu::BlendFactor::OneMinusSrcAlpha);
+        let whole = |fragment, format, blend| {
+            pipeline(["whole_vertex", fragment], TriangleList, format, blend)
+        };
+        Self {
+            device: device.clone(),
+            streak: pipeline(
+                ["streak_vertex", "streak_fragment"],
+                TriangleStrip,
+                LIGHT,
+                add,
+            ),
+            smaller: whole("smaller", LIGHT, None),
+            larger: whole("larger", LIGHT, add),
+            develop: whole("develop", format, over),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("glow"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            looks: Vec::new(),
+            pictures: None,
+        }
+    }
+
+    fn pictures(&self, size: [u32; 2]) -> Pictures {
+        let views: Vec<_> = (0..=HALVES)
+            .map(|i| {
+                let [width, height] = size.map(|v| (v >> i).max(1));
+                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("light"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: LIGHT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                texture.create_view(&Default::default())
+            })
+            .collect();
+        let bind = |pipeline: &wgpu::RenderPipeline, views: &[(u32, &wgpu::TextureView)]| {
+            let mut entries = vec![wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            }];
+            entries.extend(views.iter().map(|(binding, view)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            }));
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("light"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            })
+        };
+        let down = views[..HALVES].iter();
+        let up = views[1..].iter();
+        Pictures {
+            size,
+            down: down.map(|v| bind(&self.smaller, &[(0, v)])).collect(),
+            up: up.map(|v| bind(&self.larger, &[(0, v)])).collect(),
+            develop: bind(&self.develop, &[(0, &views[0]), (1, &views[1])]),
+            views,
+        }
+    }
+
+    /// Adds the light of these particles to the target.
+    ///
+    /// Call it once for each submission, as the eye is uploaded with it.
+    pub fn draw(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &Target<'_>,
+        eye: Eye,
+        points: &[Points],
+    ) {
+        if points.iter().all(|p| p.count == 0) {
+            return;
+        }
+        let size = target.size.map(|v| v.max(1));
+        if self.pictures.as_ref().is_none_or(|p| p.size != size) {
+            self.pictures = Some(self.pictures(size));
+        }
+        let Some(pictures) = &self.pictures else {
+            return;
+        };
+        while self.looks.len() < points.len() {
+            self.looks
+                .push(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("look of particles"),
+                    size: size_of::<Look>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+        }
+        let [position, right, up, forward] = eye.vectors(size);
+        let layout = self.streak.get_bind_group_layout(0);
+        let groups: Vec<_> = points
+            .iter()
+            .zip(&self.looks)
+            .map(|(p, buffer)| {
+                let mut colors = [[1.; 4]; 64];
+                for (to, [r, g, b]) in colors.iter_mut().zip(&p.colors) {
+                    *to = [*r, *g, *b, 1.];
+                }
+                let look = Look {
+                    position,
+                    right,
+                    up,
+                    forward,
+                    size: p.size,
+                    trail: p.trail,
+                    first: p.first,
+                    mask: p.capacity - 1,
+                    colors,
+                };
+                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("particles"),
+                    layout: &layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: p.data.as_entire_binding(),
+                        },
+                    ],
+                })
+            })
+            .collect();
+        let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        {
+            let mut pass = begin(encoder, &pictures.views[0], black);
+            pass.set_pipeline(&self.streak);
+            for (group, p) in groups.iter().zip(points) {
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..4, 0..p.count);
+            }
+        }
+        let mut whole = |view, load, pipeline, group| {
+            let mut pass = begin(encoder, view, load);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        for (group, view) in pictures.down.iter().zip(&pictures.views[1..]) {
+            whole(view, black, &self.smaller, group);
+        }
+        // Back up to half the size, which is where the halo is read.
+        for i in (1..HALVES).rev() {
+            let view = &pictures.views[i];
+            whole(view, wgpu::LoadOp::Load, &self.larger, &pictures.up[i]);
+        }
+        let load = wgpu::LoadOp::Load;
+        whole(target.view, load, &self.develop, &pictures.develop);
+    }
+}
+
+fn begin<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'e> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("glow"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    })
+}
