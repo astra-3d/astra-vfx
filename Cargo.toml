@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+# The same as Astra, which the editor is built with.
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/astra-3d/astra-vfx"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+vfx-model = { path = "crates/vfx-model" }
+# Numbers over time have to be the same on every system, and the sine of the standard library
+# is not.
+libm = "0.2.16"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

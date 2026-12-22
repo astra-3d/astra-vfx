@@ -1,0 +1,230 @@
+//! Effects that come with the program.
+
+use crate::{Blend, Effect, Gradient, Kind, NodeId, Value};
+
+/// An effect to start from.
+pub struct Example {
+    /// Its name.
+    pub name: &'static str,
+    /// Makes it.
+    pub effect: fn() -> Effect,
+}
+
+/// All examples.
+pub const EXAMPLES: &[Example] = &[
+    Example {
+        name: "Splash",
+        effect: splash,
+    },
+    Example {
+        name: "Fireball",
+        effect: fireball,
+    },
+    Example {
+        name: "Thunderstorm",
+        effect: thunderstorm,
+    },
+];
+
+/// Builds an effect of which the program knows that it is sound.
+struct Build(Effect);
+impl Build {
+    fn node(&mut self, kind: Kind, name: &str, at: [f32; 2], numbers: &[(&str, f32)]) -> NodeId {
+        let id = self.0.add(kind, name).expect("there is room");
+        self.0.node_mut(id).expect("it was just made").at = at;
+        for (key, value) in numbers {
+            self.set(id, key, Value::Number(*value));
+        }
+        id
+    }
+    fn set(&mut self, id: NodeId, key: &str, value: Value) {
+        self.0.set(id, key, value).expect("examples are sound");
+    }
+    fn choose(&mut self, id: NodeId, key: &str, name: &str) {
+        self.set(id, key, Value::Choice(name.into()));
+    }
+    fn gradient(
+        &mut self,
+        name: &str,
+        at: [f32; 2],
+        blend: Blend,
+        stops: &[(f32, &str)],
+    ) -> NodeId {
+        let id = self.node(Kind::Gradient, name, at, &[]);
+        let colors = Gradient::new(blend, stops).expect("examples are sound");
+        self.set(id, "colors", Value::Gradient(colors));
+        id
+    }
+    fn link(&mut self, links: &[(NodeId, &str, NodeId, &str)]) {
+        for (a, from, b, to) in links {
+            self.0
+                .connect((*a, from), (*b, to))
+                .expect("examples are sound");
+        }
+    }
+}
+
+/// A ball of liquid in four colours, stirred where it starts.
+fn splash() -> Effect {
+    let mut b = Build(Effect::new("Splash"));
+    let ball = b.node(Kind::Shape, "Ball", [0., 170.], &[("y", 2.)]);
+    let colors = b.gradient(
+        "Four Colors",
+        [0., 330.],
+        Blend::Steps,
+        &[
+            (0., "#ff4aa0"),
+            (0.26, "#40e858"),
+            (0.55, "#48f8ff"),
+            (0.78, "#ffdc48"),
+        ],
+    );
+    let gravity = b.node(Kind::Push, "Gravity", [260., 0.], &[]);
+    let stir = b.node(Kind::Turbulence, "Stir", [260., 120.], &[("strength", 20.)]);
+    let source = b.node(Kind::Source, "Paint", [260., 240.], &[]);
+    let liquid = b.node(Kind::Liquid, "Liquid", [540., 60.], &[("cell", 0.03)]);
+    let sun = b.node(
+        Kind::Light,
+        "Sun",
+        [540., 330.],
+        &[("strength", 3.), ("turn_x", -50.)],
+    );
+    b.choose(sun, "form", "Sun");
+    let scene = b.node(Kind::Scene, "Scene", [830., 60.], &[]);
+    let sheet = b.node(Kind::Sheet, "Sheet", [1090., 60.], &[]);
+    b.link(&[
+        (ball, "shape", stir, "within"),
+        (ball, "shape", source, "shapes"),
+        (gravity, "force", liquid, "forces"),
+        (stir, "force", liquid, "forces"),
+        (source, "source", liquid, "sources"),
+        (colors, "color", liquid, "color"),
+        (liquid, "surface", scene, "surfaces"),
+        (liquid, "foam", scene, "points"),
+        (sun, "light", scene, "lights"),
+        (scene, "picture", sheet, "picture"),
+    ]);
+    b.0
+}
+
+/// A spell: a burst of fire that throws sparks, and the sparks light the smoke.
+fn fireball() -> Effect {
+    let mut b = Build(Effect::new("Fireball"));
+    let burst = b.node(
+        Kind::Envelope,
+        "Burst",
+        [0., 0.],
+        &[("peak", 6.), ("hold", 0.15)],
+    );
+    let core = b.node(
+        Kind::Shape,
+        "Core",
+        [0., 140.],
+        &[("width", 0.6), ("height", 0.6), ("depth", 0.6), ("y", 1.)],
+    );
+    let flames = b.gradient(
+        "Flames",
+        [260., 330.],
+        Blend::Even,
+        &[
+            (0., "#200400"),
+            (0.4, "#e03c00"),
+            (0.75, "#ffb020"),
+            (1., "#fff4d0"),
+        ],
+    );
+    let fuel = b.node(
+        Kind::Source,
+        "Fuel",
+        [260., 0.],
+        &[("heat", 2.), ("fuel", 4.), ("speed", 3.)],
+    );
+    let embers = b.node(Kind::Source, "Embers", [260., 170.], &[("speed", 8.)]);
+    b.choose(embers, "from", "Skin");
+    let gravity = b.node(Kind::Push, "Gravity", [260., 450.], &[]);
+    let fire = b.node(
+        Kind::Gas,
+        "Fire",
+        [540., 0.],
+        &[("cell", 0.02), ("spread", 8.), ("swirl", 0.6)],
+    );
+    let sparks = b.node(
+        Kind::Particles,
+        "Sparks",
+        [540., 240.],
+        &[("rate", 4000.), ("life", 1.2), ("trail", 0.1)],
+    );
+    let glow = b.node(Kind::Light, "Glow", [810., 290.], &[("strength", 5.)]);
+    let scene = b.node(Kind::Scene, "Scene", [1060., 60.], &[]);
+    let sheet = b.node(Kind::Sheet, "Sheet", [1310., 60.], &[]);
+    b.link(&[
+        (burst, "number", fuel, "amount"),
+        (burst, "number", embers, "amount"),
+        (core, "shape", fuel, "shapes"),
+        (core, "shape", embers, "shapes"),
+        (fuel, "source", fire, "sources"),
+        (embers, "source", sparks, "sources"),
+        (gravity, "force", sparks, "forces"),
+        (flames, "color", fire, "fire"),
+        (flames, "color", sparks, "color"),
+        (sparks, "points", glow, "points"),
+        (fire, "volume", scene, "volumes"),
+        (sparks, "trails", scene, "lines"),
+        (glow, "light", scene, "lights"),
+        (scene, "picture", sheet, "picture"),
+    ]);
+    b.0
+}
+
+/// Lightning that lights a cloud and leaves smoke where it strikes.
+fn thunderstorm() -> Effect {
+    let mut b = Build(Effect::new("Thunderstorm"));
+    let cloud = b.node(
+        Kind::Shape,
+        "Cloud",
+        [0., 0.],
+        &[("width", 30.), ("height", 5.), ("depth", 20.), ("y", 25.)],
+    );
+    let ground = b.node(
+        Kind::Shape,
+        "Ground",
+        [0., 200.],
+        &[("width", 40.), ("depth", 40.), ("y", -0.5)],
+    );
+    b.choose(ground, "form", "Box");
+    let vapour = b.node(Kind::Source, "Vapour", [270., 0.], &[("amount", 0.5)]);
+    let bolt = b.node(
+        Kind::Lightning,
+        "Bolt",
+        [270., 200.],
+        &[("rate", 0.7), ("branches", 0.7), ("width", 0.1)],
+    );
+    let scorch = b.node(
+        Kind::Source,
+        "Scorch",
+        [540., 330.],
+        &[("heat", 1.), ("amount", 0.2)],
+    );
+    let flash = b.node(Kind::Light, "Flash", [540., 200.], &[("strength", 400.)]);
+    let gas = b.node(
+        Kind::Gas,
+        "Clouds",
+        [810., 0.],
+        &[("cell", 0.25), ("fade", 0.02), ("rise", 0.2)],
+    );
+    let scene = b.node(Kind::Scene, "Scene", [1080., 100.], &[]);
+    b.link(&[
+        (cloud, "shape", vapour, "shapes"),
+        (cloud, "shape", bolt, "start"),
+        (ground, "shape", bolt, "end"),
+        (ground, "shape", gas, "colliders"),
+        (bolt, "lines", scorch, "lines"),
+        (bolt, "lines", flash, "lines"),
+        (vapour, "source", gas, "sources"),
+        (scorch, "source", gas, "sources"),
+        (gas, "volume", scene, "volumes"),
+        (bolt, "lines", scene, "lines"),
+        (flash, "light", scene, "lights"),
+    ]);
+    b.0
+}
