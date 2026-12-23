@@ -59,3 +59,11 @@ fn packed(f: Faces) -> vec2<u32> {
 fn how_known(known: u32, k: u32) -> u32 {
     return (known >> (k * 2u)) & 3u;
 }
+
+// A block has 64 parts of 2 x 2 x 2 cells with a bit each, in two words. The eight parts of
+// each half along all axes are one byte, so one word tells about them and about their eighth.
+fn part_of(k: vec3<u32>) -> u32 {
+    let far = k >> vec3(2u);
+    let near = (k >> vec3(1u)) & vec3(1u);
+    return (far.x + far.y * 2u + far.z * 4u) * 8u + near.x + near.y * 2u + near.z * 4u;
+}

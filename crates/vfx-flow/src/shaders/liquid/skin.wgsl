@@ -18,6 +18,15 @@ const DROP = 0.75;
 // As far as anything is known.
 const FAR = 1.5;
 
+@group(0) @binding(9) var<storage, read> near_: array<u32>;
+// For each part of a block whether some surface can be in it.
+@group(0) @binding(10) var<storage, read_write> parts: array<atomic<u32>>;
+
+// Whether drops are near a cell. If not, there is nothing to do for it.
+fn is_near(at: u32) -> bool {
+    let part = part_of(vec3<u32>(cell_of(at)));
+    return ((near_[(at >> 9u) * 2u + (part >> 5u)] >> (part & 31u)) & 1u) == 1u;
+}
 fn next_to(at: u32, c: vec3<i32>, d: vec3<i32>) -> u32 {
     let k = (c & vec3(7)) + d;
     if all(k >= vec3(0)) && all(k < vec3(8)) {
@@ -33,6 +42,11 @@ fn next_to(at: u32, c: vec3<i32>, d: vec3<i32>) -> u32 {
 @compute @workgroup_size(256)
 fn skin_of(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
+    if !is_near(at) {
+        skin[at] = pack2x16float(vec2(FAR, 0.));
+        paint[at] = 0u;
+        return;
+    }
     let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
     var sum = vec3(0.);
     var all_ = 0.;
@@ -77,19 +91,45 @@ fn show(n: u32) {
 @compute @workgroup_size(256)
 fn find(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
-    // Those at its side also count, as between cells the surface can reach over.
-    if unpack2x16float(skin_old[at]).x < 0.7 {
-        let b = block_at(places[at >> 9u]);
-        show(block_number(b));
-        let top = b >> vec3(3u);
-        show(262144u + u32(top.x + 8 * (top.y + 8 * top.z)));
+    if unpack2x16float(skin_old[at]).x >= 0. {
+        return;
+    }
+    // Between the middles of cells the surface can only be next to a cell that is inside.
+    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let low = max(c - 1, vec3(0)) >> vec3(1u);
+    let high = min(c + 1, vec3(SPAN - 1)) >> vec3(1u);
+    for (var z = low.z; z <= high.z; z++) {
+        for (var y = low.y; y <= high.y; y++) {
+            for (var x = low.x; x <= high.x; x++) {
+                let k = vec3(x, y, z);
+                let b = k >> vec3(2u);
+                let block = map[block_number(b)];
+                if block == 0u {
+                    continue;
+                }
+                let part = part_of(vec3<u32>(k & vec3(3)) * 2u);
+                let word = (block - 1u) * 2u + (part >> 5u);
+                let bit = 1u << (part & 31u);
+                if (atomicLoad(&parts[word]) & bit) == 0u {
+                    atomicOr(&parts[word], bit);
+                    show(block_number(b));
+                    let top = b >> vec3(3u);
+                    show(262144u + u32(top.x + 8 * (top.y + 8 * top.z)));
+                }
+            }
+        }
     }
 }
 @compute @workgroup_size(256)
 fn smooth_(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
     let mine = unpack2x16float(skin_old[at]);
+    if mine.y == 0. {
+        // Far from everything, and so not smoothed.
+        skin[at] = skin_old[at];
+        return;
+    }
+    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
     var sum = 0.;
     for (var side = 0u; side < 6u; side++) {
         let other = next_to(at, c, axis_of(side >> 1u) * (i32(side & 1u) * 2 - 1));

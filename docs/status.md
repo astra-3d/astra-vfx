@@ -81,11 +81,11 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 | *Fireball*, 3.2 s, its largest | 1,464,000 | 17.7 ms |
 | *Thunderstorm*, 2 s | 637,000 | 9.1 ms |
 | *Thunderstorm*, 4 s, its largest | 1,059,000 | 13.5 ms |
-| *Splash*, 0.8 s | 285,000 and 206,000 drops | 11.6 ms |
-| *Splash*, 1.5 s, its largest | 1,269,000 and 206,000 drops | 35.8 ms |
-| *Splash*, 4.6 s | 380,000 and 123,000 drops | 13.3 ms |
+| *Splash*, 0.8 s | 285,000 and 206,000 drops | 11.4 ms |
+| *Splash*, 1.5 s, its largest | 1,295,000 and 206,000 drops | 30.2 ms |
+| *Splash*, 4.6 s | 373,000 and 123,000 drops | 10.8 ms |
 
-**_Splash_ takes twice as long as it may while it splashes**, for about two seconds, and plays slower there. Drawing its surface takes 40 %. The target of a million drops in 14 ms has not been measured.
+**_Splash_ takes twice as long as it may while it splashes**, for about two seconds, and plays slower there. Drawing its surface takes 40 %, nearly all of it for finding where a ray meets it; light and shadow cost little. The target of a million drops in 14 ms has not been measured.
 
 **The end of *Fireball* is over the 16.7 ms that 60 frames a second allow**, in about 25 of its 195 steps. Most goes into drawing smoke (a third), the pressure (a quarter) and moving (a fifth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.5 ms.
 

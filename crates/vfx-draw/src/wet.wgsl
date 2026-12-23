@@ -17,6 +17,7 @@ struct Look {
 @group(0) @binding(2) var<storage, read> skin: array<u32>;
 @group(0) @binding(3) var<storage, read> paint: array<u32>;
 @group(0) @binding(4) var<storage, read> shown: array<u32>;
+@group(0) @binding(8) var<storage, read> parts: array<u32>;
 
 const NONE = 0xffffffffu;
 // How far from the surface it is where nothing is known.
@@ -123,6 +124,19 @@ fn hit(eye: vec3<f32>, way: vec3<f32>) -> Hit {
             side = 64.;
         } else if !is_shown(b_.x + 64 * (b_.y + 64 * b_.z)) {
             side = 8.;
+        } else {
+            // Within a block, over 4 cells or over 2, for one more look.
+            let k = vec3<u32>(clamp(p - vec3<f32>(b_ * 8), vec3(0.), vec3(7.)));
+            let far_ = k >> vec3(2u);
+            let near_ = (k >> vec3(1u)) & vec3(1u);
+            let eighth = far_.x + far_.y * 2u + far_.z * 4u;
+            let id = u32(map[u32(b_.x + 64 * (b_.y + 64 * b_.z))]) - 1u;
+            let some = (parts[id * 2u + (eighth >> 2u)] >> ((eighth & 3u) * 8u)) & 255u;
+            if some == 0u {
+                side = 4.;
+            } else if ((some >> (near_.x + near_.y * 2u + near_.z * 4u)) & 1u) == 0u {
+                side = 2.;
+            }
         }
         if side > 0. {
             let wall = (floor(p / side) + select(vec3(0.), vec3(1.), safe > vec3(0.))) * side;
@@ -131,30 +145,37 @@ fn hit(eye: vec3<f32>, way: vec3<f32>) -> Hit {
             far = max(min(out.x, min(out.y, out.z)), far) + 0.01;
             continue;
         }
-        // In open air no cell next to this one has any surface.
+        // One look instead of eight where the middle of this cell is too far for any surface.
         let rough = roughly(p);
-        if rough > 1.2 {
+        if rough > 0.9 {
             last = far;
-            far += 0.7;
+            far += 0.5;
             continue;
         }
         let f = away(p);
         if f < 0. {
-            // It lies between here and the step before.
+            // It lies between here and the step before, about where a straight line between
+            // both would be 0.
             var inside = far;
             var outside = max(last, far - 1.5);
-            for (var k = 0u; k < 5u; k++) {
-                let middle = (inside + outside) * 0.5;
-                if away(eye + way * middle) < 0. {
+            var low = f;
+            var high = max(away(eye + way * outside), 0.);
+            for (var k = 0u; k < 2u; k++) {
+                let middle = mix(inside, outside, clamp(low / (low - high), 0.05, 0.95));
+                let v = away(eye + way * middle);
+                if v < 0. {
                     inside = middle;
+                    low = v;
                 } else {
                     outside = middle;
+                    high = v;
                 }
             }
+            inside = mix(inside, outside, low / (low - high));
             return Hit(eye + way * inside, inside);
         }
         last = far;
-        far += clamp(f * 0.8, 0.2, 1.2);
+        far += clamp(f * 0.8, 0.3, 1.2);
     }
     return Hit(eye, -1.);
 }

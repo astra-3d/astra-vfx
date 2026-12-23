@@ -150,15 +150,16 @@ impl Wet {
             };
             let look = (0, &*buffer);
             let (map, skin, shown) = ((1, &s.map), (2, &s.skin), (4, &s.shown));
+            let parts = (8, &s.parts);
             let group = if hides {
                 Seen {
-                    surface: bind(&self.hide, &[look, map, skin, shown]),
+                    surface: bind(&self.hide, &[look, map, skin, shown, parts]),
                     spray: None,
                 }
             } else {
                 let balls = [look, (5, &s.spray), (6, &s.count), (7, &s.paints)];
                 Seen {
-                    surface: bind(&self.draw, &[look, map, skin, (3, paint), shown]),
+                    surface: bind(&self.draw, &[look, map, skin, (3, paint), shown, parts]),
                     spray: Some((bind(&self.ball, &balls), s.count.clone())),
                 }
             };

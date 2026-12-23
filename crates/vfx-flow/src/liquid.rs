@@ -121,6 +121,7 @@ impl Liquids {
                 places: half.places.clone(),
                 skin: pool.skins[0].clone(),
                 shown: pool.shown.clone(),
+                parts: pool.parts.clone(),
                 spray: half.drops.clone(),
                 count: half.count.clone(),
                 paint: colors.map(|_| pool.paint.clone()),
@@ -183,6 +184,8 @@ struct Pool {
     lists: [Buffer; 3],
     marks: Buffer,
     crowd: Buffer,
+    near: Buffer,
+    parts: Buffer,
     shown: Buffer,
     sums: Buffer,
     tallies: Buffer,
@@ -233,20 +236,20 @@ programs! {
     count_sorted: drops "count_sorted" [9 tallies, 10 count];
     count_fed: drops "count_fed" [10 count];
     wipe: cells "wipe" [4 cells];
-    collect: cells "collect" [0 head, 2 map, 4 cells, 5 drops, 6 count, 8 paints];
-    feed: cells "feed" [0 head, 3 places, 4 cells, 5 drops, 7 count, 8 paints, 13 bodies, 14 feeds];
-    faces: faces "faces" [0 head, 2 map, 3 places, 4 cells, 5 before, 6 flow, 13 bodies, 15 forces];
+    collect: cells "collect" [0 head, 2 map, 4 cells, 5 drops, 6 count, 8 paints, 9 near];
+    feed: cells "feed" [0 head, 2 map, 3 places, 4 cells, 5 drops, 7 count, 8 paints, 9 near, 13 bodies, 14 feeds];
+    faces: faces "faces" [0 head, 2 map, 3 places, 4 cells, 5 before, 6 flow, 8 near, 13 bodies, 15 forces];
     openings: faces "openings" [0 head, 3 places, 4 cells, 12 open, 13 bodies];
     carry: faces "carry" [1 map_old, 3 places, 9 pressure_old, 10 pressure, 12 open];
     gather_sides: faces "gather_sides" [0 head, 2 map, 3 places, 4 cells, 6 flow, 11 sides, 12 open];
-    press: faces "press" [2 map, 3 places, 6 flow, 10 pressure, 12 open];
-    extend: faces "extend" [2 map, 3 places, 6 flow];
-    extend_more: faces "extend 2" [2 map, 3 places, 6 flow];
+    press: faces "press" [2 map, 3 places, 6 flow, 8 near, 10 pressure, 12 open];
+    extend: faces "extend" [2 map, 3 places, 6 flow, 8 near];
+    extend_more: faces "extend 2" [2 map, 3 places, 6 flow, 8 near];
     move_: move_ "move_" [0 head, 2 map, 4 drops, 5 before, 6 flow, 8 count, 13 bodies, 15 forces];
-    skin: skin "skin_of" [2 map, 3 places, 4 cells, 5 skin, 6 paint];
+    skin: skin "skin_of" [2 map, 3 places, 4 cells, 5 skin, 6 paint, 9 near];
     smooth: skin "smooth_" [2 map, 3 places, 7 skin, 5 skin_spare];
     smooth_back: skin "smooth_" [2 map, 3 places, 7 skin_spare, 5 skin];
-    find: skin "find" [3 places, 7 skin, 8 shown];
+    find: skin "find" [2 map, 3 places, 7 skin, 8 shown, 10 parts];
 }
 struct Buffers<'a> {
     head: &'a Buffer,
@@ -265,6 +268,8 @@ struct Buffers<'a> {
     count: &'a Buffer,
     marks: &'a Buffer,
     crowd: &'a Buffer,
+    near: &'a Buffer,
+    parts: &'a Buffer,
     shown: &'a Buffer,
     sums: &'a Buffer,
     tallies: &'a Buffer,
@@ -377,6 +382,8 @@ impl Pool {
             lists: [(); 3].map(|()| gpu.buffer("lists of liquid", 64, none)),
             marks: gpu.buffer("marks", MAP, none),
             crowd: gpu.buffer("drops in blocks", MAP, none),
+            near: gpu.buffer("where drops are near", room.blocks * 2, none),
+            parts: gpu.buffer("where the surface is", room.blocks * 2, none),
             shown: gpu.buffer("blocks to see", (MAP + 512) / 32, none),
             sums,
             tallies,
@@ -424,6 +431,8 @@ impl Pool {
                 count: &new.count,
                 marks: &self.marks,
                 crowd: &self.crowd,
+                near: &self.near,
+                parts: &self.parts,
                 shown: &self.shown,
                 sums: &self.sums,
                 tallies: &self.tallies,
@@ -504,7 +513,9 @@ impl Pool {
             };
             encoder.clear_buffer(&self.tallies, 0, None);
             encoder.clear_buffer(&self.crowd, 0, None);
-            encoder.clear_buffer(&self.shown, 0, None);
+            for buffer in [&self.shown, &self.near, &self.parts] {
+                encoder.clear_buffer(buffer, 0, None);
+            }
             {
                 let pass = &mut gpu.compute(encoder, "blocks");
                 before(pass, &k.meet, &d.meet);

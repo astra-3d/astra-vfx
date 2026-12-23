@@ -7,6 +7,7 @@
 @group(0) @binding(5) var<storage, read_write> before: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read_write> flow: array<vec2<u32>>;
 @group(0) @binding(7) var<storage, read> from_: array<vec2<u32>>;
+@group(0) @binding(8) var<storage, read> near_: array<u32>;
 @group(0) @binding(9) var<storage, read> pressure_old: array<f32>;
 @group(0) @binding(10) var<storage, read_write> pressure: array<f32>;
 @group(0) @binding(11) var<storage, read_write> sides: array<f32>;
@@ -14,6 +15,11 @@
 @group(0) @binding(13) var<storage, read> bodies: array<Body>;
 @group(0) @binding(15) var<storage, read> forces: array<Force>;
 
+// Whether drops are near a cell. If not, there is nothing to do for it.
+fn is_near(at: u32) -> bool {
+    let part = part_of(vec3<u32>(cell_of(at)));
+    return ((near_[(at >> 9u) * 2u + (part >> 5u)] >> (part & 31u)) & 1u) == 1u;
+}
 fn spot(c: vec3<i32>) -> u32 {
     if is_outside(c) {
         return NONE;
@@ -39,6 +45,11 @@ fn drops_in(at: u32) -> u32 {
 @compute @workgroup_size(256)
 fn faces(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
+    if !is_near(at) {
+        before[at] = vec2(0u);
+        flow[at] = vec2(0u);
+        return;
+    }
     let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
     var sum = vec3(0.);
     var all_ = vec3(0.);
@@ -217,6 +228,9 @@ fn gather_sides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
 @compute @workgroup_size(256)
 fn press(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
+    if !is_near(at) {
+        return;
+    }
     let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
     var f = unpacked(flow[at]);
     f.known = 0u;
@@ -254,6 +268,9 @@ override ROUND: u32 = 1;
 @compute @workgroup_size(256)
 fn extend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
+    if !is_near(at) {
+        return;
+    }
     var f = unpacked(flow[at]);
     if how_known(f.known, 0u) != 0u && how_known(f.known, 1u) != 0u && how_known(f.known, 2u) != 0u {
         return;

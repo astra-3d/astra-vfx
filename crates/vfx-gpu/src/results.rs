@@ -81,6 +81,9 @@ pub struct Surface {
     /// A bit for each block of the space that has some surface, and after them one for every
     /// 8 x 8 x 8 blocks.
     pub shown: wgpu::Buffer,
+    /// Two words for each block that is there, with a bit for each part of 2 x 2 x 2 cells that
+    /// can have some surface. A byte has the eight parts of each eighth of the block.
+    pub parts: wgpu::Buffer,
     /// Drops, of which some fly on their own. Five words each: the place in cells from the
     /// corner of the space, and four floats of 16 bits: the speed and the place in `paints`.
     pub spray: wgpu::Buffer,

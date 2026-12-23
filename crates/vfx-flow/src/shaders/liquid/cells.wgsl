@@ -17,6 +17,8 @@
 @group(0) @binding(8) var<uniform> paints: array<vec4<f32>, 64>;
 @group(0) @binding(13) var<storage, read> bodies: array<Body>;
 @group(0) @binding(14) var<storage, read> feeds: array<Feed>;
+// For each part of a block whether drops are near.
+@group(0) @binding(9) var<storage, read_write> near_: array<atomic<u32>>;
 override DROPS: u32;
 
 @compute @workgroup_size(256)
@@ -24,6 +26,29 @@ fn wipe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     let at = (group.x * 256u + i) * 7u;
     for (var k = 0u; k < 7u; k++) {
         atomicStore(&cells[at + k], 0u);
+    }
+}
+// Tells all parts that are within a cell and a half of a drop.
+fn tell(p: vec3<f32>) {
+    let low = max(vec3<i32>(floor(p - 1.5)), vec3(0)) >> vec3(1u);
+    let high = min(vec3<i32>(floor(p + 1.5)), vec3(SPAN - 1)) >> vec3(1u);
+    for (var z = low.z; z <= high.z; z++) {
+        for (var y = low.y; y <= high.y; y++) {
+            for (var x = low.x; x <= high.x; x++) {
+                let c = vec3(x, y, z);
+                let block = map[block_number(c >> vec3(2u))];
+                if block == 0u {
+                    continue;
+                }
+                let part = part_of(vec3<u32>(c & vec3(3)) * 2u);
+                let at = (block - 1u) * 2u + (part >> 5u);
+                let bit = 1u << (part & 31u);
+                // Most know it already, and looking is cheaper than writing.
+                if (atomicLoad(&near_[at]) & bit) == 0u {
+                    atomicOr(&near_[at], bit);
+                }
+            }
+        }
     }
 }
 fn add(at: u32, d: Drop) {
@@ -51,6 +76,7 @@ fn collect(@builtin(global_invocation_id) id: vec3<u32>) {
     let block = map[block_number(c >> vec3(3u))];
     if block != 0u {
         add(((block - 1u) * 512u + in_block(c)) * 7u, d);
+        tell(place_of(d));
     }
 }
 
@@ -106,6 +132,7 @@ fn pour(f: Feed, b: Body, c: vec3<i32>, at: u32, there: u32, which: u32) {
         if slot < DROPS {
             drops[slot] = d;
             add(at * 7u, d);
+            tell(p);
         }
     }
 }
