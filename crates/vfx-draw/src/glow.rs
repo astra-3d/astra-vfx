@@ -320,18 +320,18 @@ impl Glow {
                 shown,
             );
         }
-        // Clear liquid is drawn after all that it bends.
-        let bent = stage.and(pictures.behind.as_ref()).map(|[_, light]| light);
         let mut wet = Vec::new();
         let is_mixed = !surfaces.is_empty() && !(is_dark && volumes.is_empty());
+        // Clear liquid is drawn after all that it bends, if there is anything but the stage.
+        let is_painted = surfaces.iter().any(|s| s.paint.is_some());
+        let behind = stage.and(pictures.behind.as_ref());
+        let bent = behind.filter(|_| is_painted || is_mixed);
+        let bent = bent.map(|[_, light]| light);
         if !surfaces.is_empty() {
             let liquid = self.wet.get_or_insert_with(|| Wet::new(&self.gpu, LIGHT));
-            let behind = stage.and(pictures.behind.as_ref());
-            let nothing = &pictures.nothing;
-            let (stage, light) = behind.map_or((nothing, nothing), |[s, l]| (s, l));
             let behind = Behind {
-                stage,
-                light,
+                stage: behind.map_or(&pictures.nothing, |[stage, _]| stage),
+                light: bent.unwrap_or(&pictures.nothing),
                 sampler: &self.sampler,
             };
             wet = liquid.prepare(&self.gpu, size, eye, (surfaces, lights), Some(behind));
@@ -477,16 +477,21 @@ impl Glow {
             let samples = samples.map(|[light, ..]| light);
             let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
             if let Some((view, liquid)) = bent.zip(self.wet.as_ref()) {
-                {
+                if is_painted {
                     let views = [(view, clear)];
                     let mut pass =
                         self.gpu
                             .draw_deep(encoder, "liquid: behind", views, depth, samples);
                     liquid.draw(&mut pass, &wet, Which::Painted);
                 }
-                let views = [(view, wgpu::LoadOp::Load)];
-                let mut pass = self.gpu.draw(encoder, "liquid: behind", views);
                 if is_mixed {
+                    let load = if is_painted {
+                        wgpu::LoadOp::Load
+                    } else {
+                        clear
+                    };
+                    let views = [(view, load)];
+                    let mut pass = self.gpu.draw(encoder, "liquid: behind", views);
                     smoke(&mut pass, true);
                     shine(&mut pass, true);
                 }

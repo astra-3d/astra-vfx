@@ -29,8 +29,8 @@ fn cell_at(c: vec3<i32>) -> u32 {
     let k = c & vec3(7);
     return select(id * 512u + u32(k.x + 8 * k.y + 64 * k.z), NONE, id == NONE);
 }
-// Between the middles of cells.
-fn away(p: vec3<f32>) -> f32 {
+// Which way is out, from how far the eight cells around a place are from the surface.
+fn upright(p: vec3<f32>) -> vec3<f32> {
     let q = p - 0.5;
     let c = vec3<i32>(floor(q));
     let f = q - floor(q);
@@ -38,7 +38,7 @@ fn away(p: vec3<f32>) -> f32 {
     if all((c & vec3(7)) < vec3(7)) {
         let first = cell_at(c);
         if first == NONE {
-            return FAR;
+            return vec3(0., 1., 0.);
         }
         for (var i = 0u; i < 8u; i++) {
             v[i] = unpack2x16float(skin[first + (i & 1u) + ((i >> 1u) & 1u) * 8u + (i >> 2u) * 64u]).x;
@@ -52,9 +52,15 @@ fn away(p: vec3<f32>) -> f32 {
             }
         }
     }
-    let x = mix(vec4(v[0], v[2], v[4], v[6]), vec4(v[1], v[3], v[5], v[7]), f.x);
+    // The slope of what lies between them, so one look at the eight is enough.
+    let low = vec4(v[0], v[2], v[4], v[6]);
+    let high = vec4(v[1], v[3], v[5], v[7]);
+    let along = mix(high.xz - low.xz, high.yw - low.yw, f.y);
+    let x = mix(low, high, f.x);
+    let up = x.yw - x.xz;
     let y = mix(x.xz, x.yw, f.y);
-    return mix(y.x, y.y, f.z);
+    let n = vec3(mix(along.x, along.y, f.z), mix(up.x, up.y, f.z), y.y - y.x);
+    return n / max(length(n), 1e-6);
 }
 // In the middle of the cell that a place is in, with one look instead of eight.
 fn roughly(p: vec3<f32>) -> f32 {
@@ -64,17 +70,6 @@ fn roughly(p: vec3<f32>) -> f32 {
     }
     return unpack2x16float(skin[at]).x;
 }
-fn upright(p: vec3<f32>) -> vec3<f32> {
-    // Four corners instead of six sides.
-    let e = 0.8;
-    let a = vec3(1., -1., -1.);
-    let b = vec3(-1., -1., 1.);
-    let c = vec3(-1., 1., -1.);
-    let d = vec3(1.);
-    let n = a * away(p + a * e) + b * away(p + b * e) + c * away(p + c * e) + d * away(p + d * e);
-    return n / max(length(n), 1e-6);
-}
-
 struct Skin {
     @builtin(position) at: vec4<f32>,
     // In cells from the corner of the space.
@@ -166,7 +161,9 @@ fn through(from_: vec3<f32>, way: vec3<f32>) -> f32 {
         sum += clamp(0.5 - f, 0., 1.) * long;
         far += long;
         long *= 1.12;
-        if f >= FAR && far > 8. {
+        // It has left. What it may come to after that is another surface, which the light behind
+        // does not show.
+        if f >= FAR && far > 2. {
             break;
         }
     }
