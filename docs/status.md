@@ -104,3 +104,32 @@ None of the steps of *Fireball* and *Campfire* takes more than the 16.7 ms that 
 
 - The document gives the same bits on Linux, macOS and Windows, in CI.
 - The window on macOS (Apple M4). **Nobody has seen it on Windows or Linux**, where only the tests run.
+
+## Many effects
+
+The opt-in Batch in vfx-spark accepts one particle or lightning emitter per plan.
+A caller submits stable slots in priority order. An update advances one live particle
+step. Fixed inputs can skip earlier steps once all their particles have died.
+Missing slots release their pages. Extent::of gives conservative bounds where
+available. To filter draws or replay several steps, call Batch::advance for each
+step and Batch::publish once for the final ranges. On Apple M4 the GPU comparison with
+uninterrupted motion matched birth numbers, point records and trail histories. Read Groups from
+vfx-gpu for the combined draw. The standalone editor still uses Sparks and Bolts.
+Animated plan evaluation can still allocate. Allocation counts remain open.
+
+Run `cargo run --release -p vfx-spark --example measure_batch` for repeated
+assets and add `-- --distinct` for separate plans. These cases measure simulation
+only. The count is a candidate interval, including particles whose individual life
+ended early. No 200,000-living-particle acceptance result follows from this count.
+
+Use `-- --live` to time step ten of 300 emitters. Two rates give exactly
+200,000 births in ten steps. The shortest life exceeds ten steps. The example
+checks the GPU records after warm-up and samples only the tenth step. All
+readback is outside the timed interval.
+
+On Apple M4 with Metal in release mode, three rounds of 100 samples of the
+tenth step for 300 instances with 200,000 living points and one force took
+0.0602 / 0.0715 / 0.0732 ms on the GPU and 0.0852 / 0.1670 / 0.1913 ms on
+the CPU (median / p99 / worst). This is simulation only with two fixed plans,
+no drawing or window. The machine was 93.8% CPU idle and reported 0% GPU
+use just before the run. These times do not include game scheduling.

@@ -14,8 +14,8 @@ use wgpu::BufferUsages as Usage;
 use crate::list;
 
 /// Pieces of the bolt itself, and of a fork with its twigs. These are in `bolts.wgsl` too.
-const MAIN: u32 = 256;
-const FORK: u32 = 64 + 4 * 16;
+pub(super) const MAIN: u32 = 256;
+pub(super) const FORK: u32 = 64 + 4 * 16;
 /// Forks of a bolt that divides as often as it can.
 const FORKS: f32 = 24.;
 /// Numbers of 32 bits that a piece takes.
@@ -41,15 +41,15 @@ struct Storm {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct PackedStrike {
-    seed: u32,
-    age: f32,
-    life: f32,
-    jagged: f32,
-    width: f32,
-    forks: u32,
-    body: u32,
-    bodies: u32,
+pub(super) struct PackedStrike {
+    pub(super) seed: u32,
+    pub(super) age: f32,
+    pub(super) life: f32,
+    pub(super) jagged: f32,
+    pub(super) width: f32,
+    pub(super) forks: u32,
+    pub(super) body: u32,
+    pub(super) bodies: u32,
 }
 
 impl Bolts {
@@ -118,7 +118,7 @@ impl Bolts {
         })
     }
 }
-fn forks(strike: &Strike) -> u32 {
+pub(super) fn forks(strike: &Strike) -> u32 {
     (strike.branches.clamp(0., 1.) * FORKS).round() as u32
 }
 impl Storm {

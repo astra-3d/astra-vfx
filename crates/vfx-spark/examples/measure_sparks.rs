@@ -8,7 +8,7 @@ const ROUNDS: usize = 60;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (gpu, name) = Gpu::headless()?;
-    println!("{name}, middle and slowest of {ROUNDS} steps, in milliseconds");
+    println!("{name}, median, p99 and slowest of {ROUNDS} steps, in milliseconds");
     let all = [Kind::Push, Kind::Drag, Kind::Vortex, Kind::Turbulence];
     for (label, forces) in [
         ("one force", &all[..1]),
@@ -49,7 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (who, mut ms) in [("graphics card", card), ("processor", processor)] {
             ms.sort_by(f64::total_cmp);
             if let (Some(middle), Some(slowest)) = (ms.get(ms.len() / 2), ms.last()) {
-                println!("{count} {label:<13} {who:<14} {middle:6.2} {slowest:6.2}");
+                println!(
+                    "{count} {label:<13} {who:<14} {middle:7.4} {:7.4} {slowest:7.4}",
+                    ms[(99 * ms.len()).div_ceil(100) - 1]
+                );
             }
         }
     }
@@ -88,7 +91,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (who, mut ms) in [("graphics card", card), ("processor", processor)] {
             ms.sort_by(f64::total_cmp);
             if let (Some(middle), Some(slowest)) = (ms.get(ms.len() / 2), ms.last()) {
-                println!("{pieces} pieces of bolts, {who:<14} {middle:6.2} {slowest:6.2}");
+                println!(
+                    "{pieces} pieces of bolts, {who:<14} {middle:7.4} {:7.4} {slowest:7.4}",
+                    ms[(99 * ms.len()).div_ceil(100) - 1]
+                );
             }
         }
     }

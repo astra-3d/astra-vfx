@@ -20,7 +20,7 @@ mod sort;
 pub use device::{Gpu, GpuError};
 pub use keep::{KEPT, Keep, State};
 pub use meter::{Made, Measured, Span, Work};
-pub use results::{Foam, Lines, Path, Points, Surface, Volume, WEIGHT};
+pub use results::{DrawRange, Foam, Groups, Lines, Path, Points, Surface, Volume, WEIGHT};
 pub use scan::Scan;
 pub use shader::{Kernel, Shader};
 pub use sort::Sort;

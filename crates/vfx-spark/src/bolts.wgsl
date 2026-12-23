@@ -142,13 +142,17 @@ fn grow(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let at = id.y * head.pieces + id.x;
+    grow_piece(id.y, id.x, at);
+}
+
+fn grow_piece(strike: u32, index: u32, at: u32) {
     pieces[at] = Piece(vec3(0.), 0., vec3(0.), 0u);
-    let s = strikes[id.y];
+    let s = strikes[strike];
     var limb = trunk(s);
     let whole = limb.long;
     // Where the limb leaves, as a share of the way of the whole bolt.
     var since = 0.;
-    var i = id.x;
+    var i = index;
     var all = MAIN;
     var width = 1.;
     var bright = 1.;

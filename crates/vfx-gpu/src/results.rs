@@ -161,3 +161,43 @@ pub struct Volume {
     /// Linear light that fire gives, from cold to hot. At most 64.
     pub fire: Vec<[f32; 4]>,
 }
+
+/// Draw 64 instances per range, skipping lanes at or above count.
+/// Slots index the point buffer or, for lines, the line buffer.
+/// Path offsets count positions. A part of zero is the particle head.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+pub struct DrawRange {
+    /// Owner in the caller's list of transforms.
+    pub owner: u32,
+    /// Original birth number of lane zero.
+    pub first: u32,
+    /// Physical record for lane zero.
+    pub slot: u32,
+    /// Number of valid lanes.
+    pub count: u32,
+    /// History offset for lane zero.
+    pub path: u32,
+    /// Zero for a head or trunk. Trail segments and forks start at one.
+    pub part: u32,
+    /// Palette index.
+    pub palette: u32,
+    /// One for line data, zero for points.
+    pub lines: u32,
+}
+
+/// A borrowed view of many point, path and line buffers in a single draw.
+pub struct Groups<'a> {
+    /// Particle records in Points format.
+    pub points: &'a wgpu::Buffer,
+    /// Trail samples as packed xyz.
+    pub paths: &'a wgpu::Buffer,
+    /// Line records in Lines format.
+    pub lines: &'a wgpu::Buffer,
+    /// One DrawRange per group of 64.
+    pub ranges: &'a wgpu::Buffer,
+    /// 64 linear colours per palette.
+    pub colors: &'a wgpu::Buffer,
+    /// Number of groups to draw.
+    pub count: u32,
+}

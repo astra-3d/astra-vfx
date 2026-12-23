@@ -19,6 +19,6 @@ pub use glam::{EulerRot, Quat, Vec3};
 pub use light::{Light, Shine};
 pub use liquid::{Liquid, LiquidRoom, MOST_DROPS, MOST_WET_BLOCKS};
 pub use pack::{BODIES, FORCES, PackedBody, PackedForce};
-pub use plan::{Frame, MOST_PARTICLES, Particles, Plan, Room, STEP, Source};
+pub use plan::{Frame, MOST_PARTICLES, Particles, Plan, Room, STEP, Source, whole};
 pub use strike::{Bolt, Strike};
 pub use vfx_model::NodeId;

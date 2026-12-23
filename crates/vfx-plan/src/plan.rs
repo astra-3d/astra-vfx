@@ -29,6 +29,8 @@ pub struct Source {
     pub skin: bool,
     /// How many start in this step.
     pub count: u32,
+    /// Expected births per step, before deterministic rounding.
+    pub per_step: f32,
     /// How fast, outwards, in m/s.
     pub speed: f32,
 }
@@ -159,6 +161,14 @@ impl Plan {
             })
             .collect();
         plan
+    }
+    /// Whether settings can be reused across steps. Birth counts still depend on time.
+    pub fn constant_inputs(&self) -> bool {
+        !self
+            .effect
+            .nodes()
+            .iter()
+            .any(|n| !n.off && matches!(n.kind(), Kind::Wave | Kind::Envelope | Kind::Curve))
     }
     /// Whether there is anything that changes as time goes on.
     #[must_use]
@@ -357,6 +367,7 @@ fn sources(effect: &Effect, node: &Node, numbers: &Numbers, step: u32) -> Vec<So
             bodies,
             skin: n.choice("from") == Some("Skin"),
             count: whole(rate * number("amount") * STEP, step),
+            per_step: rate * number("amount") * STEP,
             speed: number("speed"),
         })
     });
@@ -365,9 +376,94 @@ fn sources(effect: &Effect, node: &Node, numbers: &Numbers, step: u32) -> Vec<So
 /// A whole number that is right on average over the steps, without remembering anything:
 /// adding a multiple of the golden ratio spreads the ones that are rounded up evenly.
 pub fn whole(count: f32, step: u32) -> u32 {
-    let share = step.wrapping_mul(0x9e37_79b9) as f32 / 4_294_967_296.;
+    rounded(count, step.wrapping_mul(SPACING))
+}
+
+const SPACING: u32 = 0x9e37_79b9;
+
+fn rounded(count: f32, bits: u32) -> u32 {
+    let share = bits as f32 / 4_294_967_296.;
     libm::floorf(count + share.min(0.999_999)).clamp(0., MOST_PARTICLES as f32) as u32
 }
+
+// Sum floor((slope * i + offset) / width) for 0 <= i < n. Remove complete
+// multiples, then count the remaining rows by columns. Width decreases at
+// every exchange. The original width and n are at most 2^32.
+fn staircase(mut n: u64, mut offset: u64) -> u64 {
+    let mut slope = u64::from(SPACING);
+    let mut width = 1_u64 << 32;
+    let mut count = 0;
+    loop {
+        count += n * (n - 1) / 2 * (slope / width) + n * (offset / width);
+        slope %= width;
+        offset %= width;
+        let end = slope * n + offset;
+        if end < width {
+            return count;
+        }
+        n = end / width;
+        offset = end % width;
+        std::mem::swap(&mut slope, &mut width);
+    }
+}
+
+impl Particles {
+    /// The birth number after a run of identical inputs, with the same rounding,
+    /// per-step capacity and wrapping as stepping from zero.
+    #[must_use]
+    pub fn births_before(&self, steps: u32, capacity: u32) -> u32 {
+        if steps == 0 {
+            return 0;
+        }
+        // All sources use the same share in a given step. Each adds its base
+        // count and at most one extra. Only the earliest cuts fit the cap.
+        let base = self
+            .sources
+            .iter()
+            .map(|s| u64::from(rounded(s.per_step, 0)))
+            .sum::<u64>()
+            .min(u64::from(capacity)) as u32;
+        let mut total = base.wrapping_mul(steps);
+        if base == capacity {
+            return total;
+        }
+        let n = u64::from(steps);
+        let baseline = staircase(n, 0);
+        for (i, source) in self.sources.iter().enumerate() {
+            let rate = source.per_step;
+            let low = rounded(rate, 0);
+            if rounded(rate, u32::MAX) == low {
+                continue;
+            }
+            let (mut a, mut b) = (0, u32::MAX);
+            while b - a > 1 {
+                let mid = a + (b - a) / 2;
+                if rounded(rate, mid) == low {
+                    a = mid;
+                } else {
+                    b = mid;
+                }
+            }
+            let earlier = self
+                .sources
+                .iter()
+                .enumerate()
+                .filter(|&(j, other)| {
+                    let bits = if j < i { b } else { a };
+                    rounded(other.per_step, bits) > rounded(other.per_step, 0)
+                })
+                .count() as u32;
+            if earlier < capacity - base {
+                // Adding width - b produces a carry exactly when the share
+                // reaches b. Find the cut with the same f32 rounding as whole.
+                let hits = staircase(n, (1_u64 << 32) - u64::from(b)) - baseline;
+                total = total.wrapping_add(hits as u32);
+            }
+        }
+        total
+    }
+}
+
 pub fn colors(effect: &Effect, node: &Node, size: &str) -> Vec<[f32; 4]> {
     let gradient: Option<Gradient> =
         linked(effect, node.id(), "color").find_map(|n| n.gradient("colors"));
@@ -475,5 +571,56 @@ mod tests {
         assert!(Plan::new(&e).frame(0).particles[0].sources.is_empty());
         e.node_mut(ids[2]).unwrap().off = true;
         assert!(Plan::new(&e).particles.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod birth_tests {
+    use super::*;
+
+    #[test]
+    fn skipping_fixed_inputs_counts_the_same_births_as_stepping() {
+        let mut p = Particles {
+            id: NodeId(1),
+            forces: vec![],
+            colliders: vec![],
+            life: 1.,
+            size: 1.,
+            variety: 0.,
+            trail: 0.,
+            bounce: 0.,
+            splits: 0.,
+            carry: 0.,
+            sources: [0.001, 0.75, 0.75, 7.1, 20.283335, 32.]
+                .map(|per_step| Source {
+                    bodies: vec![],
+                    skin: false,
+                    count: 0,
+                    per_step,
+                    speed: 0.,
+                })
+                .into(),
+        };
+        for cap in [0, 59, 60, 61, 64, 100] {
+            let mut count = 0;
+            for step in 0..100_000 {
+                if step < 128 || step % 997 == 0 {
+                    assert_eq!(p.births_before(step, cap), count);
+                }
+                for s in &mut p.sources {
+                    s.count = whole(s.per_step, step);
+                }
+                count += p.fresh(cap);
+            }
+            let start = u32::MAX - 100;
+            let mut count = p.births_before(start, cap);
+            for step in start..u32::MAX {
+                for s in &mut p.sources {
+                    s.count = whole(s.per_step, step);
+                }
+                count = count.wrapping_add(p.fresh(cap));
+            }
+            assert_eq!(p.births_before(u32::MAX, cap), count);
+        }
     }
 }

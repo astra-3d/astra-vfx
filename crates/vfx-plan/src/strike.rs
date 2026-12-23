@@ -16,6 +16,8 @@ pub struct Bolt {
     pub colors: Vec<[f32; 4]>,
     /// No strike glows for more steps than this.
     pub longest: u32,
+    /// Expected strikes in a step when the inputs are constant.
+    pub per_step: f32,
 }
 impl Bolt {
     pub(crate) fn all(effect: &Effect) -> Vec<Self> {
@@ -27,6 +29,7 @@ impl Bolt {
             Self {
                 id: node.id(),
                 colors: colors(effect, node, "width_over_life"),
+                per_step: numbers.get(node.id(), "rate").unwrap_or_default() * STEP,
                 longest: if driven { BACK } else { steps.min(BACK) },
             }
         });
@@ -63,13 +66,23 @@ impl Strike {
         let age = whole as f32 * STEP;
         (whole == 0 || age < self.life).then(|| age.min(self.life))
     }
+    /// Deterministic count, including the first strike.
+    pub fn count(share: f32, step: u32) -> u32 {
+        whole(share, step).max(u32::from(step == 0 && share > 0.))
+    }
+
+    /// The same strike always has the same seed, independent of other emitters.
+    pub fn seed_at(seed: u32, node: NodeId, step: u32, index: u32) -> u32 {
+        mixed((seed ^ mixed(node.0 ^ mixed(step))).wrapping_add(index))
+    }
+
     /// Those of a node that begin in a step.
     pub(crate) fn all(effect: &Effect, node: &Node, step: u32) -> Vec<Self> {
         let numbers = Numbers::at(effect, step as f32 * STEP);
         let number = |key| numbers.get(node.id(), key).unwrap_or_default();
         let share = number("rate") * STEP;
         // Nobody wants to wait for the first one.
-        let count = whole(share, step).max(u32::from(step == 0 && share > 0.));
+        let count = Self::count(share, step);
         if count == 0 {
             return Vec::new();
         }
@@ -78,9 +91,8 @@ impl Strike {
             return Vec::new();
         };
         let colliders = bodies(effect, node, "colliders", &numbers);
-        let seed = effect.seed ^ mixed(node.id().0 ^ mixed(step));
         let strikes = (0..count).map(|i| Self {
-            seed: mixed(seed.wrapping_add(i)),
+            seed: Self::seed_at(effect.seed, node.id(), step, i),
             step,
             life: number("life"),
             jagged: number("jagged"),

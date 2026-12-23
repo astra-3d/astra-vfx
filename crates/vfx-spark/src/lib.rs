@@ -6,10 +6,14 @@
 //! the plan alone. So nothing is counted, searched or read back, and the memory never
 //! has to be tidied up.
 
+mod batch;
 mod bolts;
+mod extent;
 mod pack;
 
+pub use batch::{Appearance, Batch, Instance, Limits, Stats};
 pub use bolts::Bolts;
+pub use extent::Extent;
 
 use std::collections::VecDeque;
 
@@ -98,7 +102,13 @@ impl Sparks {
     /// Without any yet.
     #[must_use]
     pub fn new(gpu: &Gpu) -> Self {
-        let pieces = [BODIES, FORCES, WEIGHT, include_str!("step.wgsl")];
+        let pieces = [
+            BODIES,
+            FORCES,
+            WEIGHT,
+            include_str!("motion.wgsl"),
+            include_str!("step.wgsl"),
+        ];
         let shader = Shader::new(gpu, "sparks", &pieces);
         let path = Shader::new(gpu, "paths", &[include_str!("path.wgsl")]);
         Self {
@@ -376,28 +386,48 @@ impl Pool {
     /// Lets those go that are dead, or for which there is no room, and starts new ones. Gives
     /// how many.
     fn age(&mut self, step: u32, particles: &Particles) -> u32 {
-        while let Some((_, dead)) = self.living.pop_front_if(|(end, _)| *end <= step) {
-            self.count -= dead;
-        }
-        let fresh = particles.fresh(self.room.capacity);
-        let mut over = (self.count + fresh).saturating_sub(self.room.capacity);
-        while over > 0 {
-            let Some((_, oldest)) = self.living.front_mut() else {
-                break;
-            };
-            let gone = over.min(*oldest);
-            *oldest -= gone;
-            over -= gone;
-            self.count -= gone;
-            if *oldest == 0 {
-                self.living.pop_front();
-            }
-        }
-        if fresh > 0 {
-            self.living.push_back((particles.end(step), fresh));
-            self.count += fresh;
-            self.born = self.born.wrapping_add(fresh);
-        }
-        fresh
+        age(
+            &mut self.living,
+            &mut self.born,
+            &mut self.count,
+            self.room.capacity,
+            step,
+            particles.end(step),
+            particles.fresh(self.room.capacity),
+        )
     }
+}
+
+fn age(
+    living: &mut VecDeque<(u32, u32)>,
+    born: &mut u32,
+    count: &mut u32,
+    capacity: u32,
+    step: u32,
+    end: u32,
+    fresh: u32,
+) -> u32 {
+    while let Some((_, dead)) = living.pop_front_if(|(end, _)| *end <= step) {
+        *count -= dead;
+    }
+    let fresh = fresh.min(capacity);
+    let mut over = (*count + fresh).saturating_sub(capacity);
+    while over > 0 {
+        let Some((_, oldest)) = living.front_mut() else {
+            break;
+        };
+        let gone = over.min(*oldest);
+        *oldest -= gone;
+        over -= gone;
+        *count -= gone;
+        if *oldest == 0 {
+            living.pop_front();
+        }
+    }
+    if fresh > 0 {
+        living.push_back((end, fresh));
+        *count += fresh;
+        *born = born.wrapping_add(fresh);
+    }
+    fresh
 }

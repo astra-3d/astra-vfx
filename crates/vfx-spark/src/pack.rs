@@ -29,8 +29,8 @@ pub struct Step {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct PackedSource {
-    end: u32,
-    body: u32,
+    pub end: u32,
+    pub body: u32,
     bodies: u32,
     skin: u32,
     speed: f32,
@@ -44,7 +44,18 @@ pub struct Packed {
 /// `fresh` start now, which can be fewer than the sources ask for.
 pub fn pack(particles: &Particles, fresh: u32, count: u32) -> Packed {
     debug_assert!(fresh <= count);
-    let mut bodies: Vec<_> = particles.colliders.iter().map(PackedBody::new).collect();
+    let mut packed = Packed {
+        bodies: Vec::new(),
+        sources: Vec::new(),
+        forces: Vec::new(),
+    };
+    append(particles, &mut packed);
+    packed
+}
+
+pub fn append(particles: &Particles, packed: &mut Packed) {
+    let bodies = &mut packed.bodies;
+    bodies.extend(particles.colliders.iter().map(PackedBody::new));
     let mut add = |list: &[Body]| {
         let first = bodies.len() as u32;
         bodies.extend(list.iter().map(PackedBody::new));
@@ -62,15 +73,10 @@ pub fn pack(particles: &Particles, fresh: u32, count: u32) -> Packed {
             speed: s.speed,
         }
     });
-    let sources = sources.collect();
+    packed.sources.extend(sources);
     let forces = particles.forces.iter().map(|f| {
         let (body, bodies) = add(&f.within);
         PackedForce::new(f, body, bodies)
     });
-    let forces = forces.collect();
-    Packed {
-        bodies,
-        sources,
-        forces,
-    }
+    packed.forces.extend(forces);
 }
