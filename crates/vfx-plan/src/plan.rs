@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use glam::Vec3;
 use vfx_model::{Curve, Effect, Gradient, Kind, Node, NodeId, Numbers};
 
-use crate::{Body, Bolt, Force, Gas, GasRoom, Light, Push, Strike};
+use crate::{Body, Bolt, Force, Gas, GasRoom, Light, Liquid, LiquidRoom, Push, Strike};
 
 /// Seconds from one step to the next.
 pub const STEP: f32 = 1. / 60.;
@@ -69,6 +69,8 @@ pub struct Frame {
     pub particles: Vec<Particles>,
     /// One for each of [`Plan::gas`], in the same order.
     pub gas: Vec<Gas>,
+    /// One for each of [`Plan::liquids`], in the same order.
+    pub liquids: Vec<Liquid>,
     /// All *Light* nodes that are on.
     pub lights: Vec<Light>,
 }
@@ -102,6 +104,8 @@ pub struct Plan {
     pub bolts: Vec<Bolt>,
     /// The *Gas* nodes that are on.
     pub gas: Vec<GasRoom>,
+    /// The *Liquid* nodes that are on.
+    pub liquids: Vec<LiquidRoom>,
 }
 impl Plan {
     /// Looks through the whole effect once.
@@ -113,6 +117,7 @@ impl Plan {
             particles: Vec::new(),
             bolts: Bolt::all(effect),
             gas: GasRoom::all(effect),
+            liquids: LiquidRoom::all(effect),
         };
         let mut rooms: Vec<_> = on(effect, Kind::Particles)
             .map(|n| (n, Window::default()))
@@ -158,7 +163,8 @@ impl Plan {
     /// Whether there is anything that changes as time goes on.
     #[must_use]
     pub fn moves(&self) -> bool {
-        !(self.particles.is_empty() && self.bolts.is_empty() && self.gas.is_empty())
+        let solid = self.particles.is_empty() && self.bolts.is_empty();
+        !(solid && self.gas.is_empty() && self.liquids.is_empty())
     }
     /// The strikes that begin in a step, for one of [`Self::bolts`].
     #[must_use]
@@ -201,6 +207,9 @@ impl Plan {
             particles: particles.collect(),
             gas: on(effect, Kind::Gas)
                 .map(|n| Gas::new(effect, n, &numbers))
+                .collect(),
+            liquids: on(effect, Kind::Liquid)
+                .map(|n| Liquid::new(effect, n, &numbers))
                 .collect(),
             lights: Light::all(effect, &numbers),
         }
@@ -269,6 +278,9 @@ fn rows(capacity: u32, trail: f32) -> [u32; 2] {
     let apart = libm::ceilf(steps / pieces).max(1.);
     [libm::ceilf(steps / apart) as u32 + 2, apart as u32]
 }
+
+/// Seconds that a liquid is shown after its burst.
+const REST: f32 = 6.;
 
 /// How many live at once, where all that start together die together.
 #[derive(Default)]
@@ -377,7 +389,9 @@ fn length(effect: &Effect) -> Option<f32> {
         let fade = sum(n, &["fade"]).max(0.01);
         (1. / fade).clamp(1., SMOKE)
     });
-    let life = life.chain(smoke);
+    // Neither has liquid, but by then it has come to rest.
+    let liquid = on(effect, Kind::Liquid).map(|_| REST);
+    let life = life.chain(smoke).chain(liquid);
     Some((burst + life.fold(0., f32::max)).clamp(0.5, LONGEST))
 }
 

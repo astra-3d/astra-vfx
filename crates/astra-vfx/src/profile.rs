@@ -193,6 +193,7 @@ pub fn measure(effect: &Effect, size: [u32; 2], done: &AtomicU32) -> Result<Prof
                     points: &r.points,
                     lines: &r.lines,
                     volumes: &r.volumes,
+                    surfaces: &r.surfaces,
                     lights: &r.lights,
                 };
                 glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
@@ -204,7 +205,7 @@ pub fn measure(effect: &Effect, size: [u32; 2], done: &AtomicU32) -> Result<Prof
                     card: 0.,
                     processor: 0.,
                     cells: solvers.cells()?,
-                    points: r.points.iter().map(|p| p.count).sum(),
+                    points: r.points.iter().map(|p| p.count).sum::<u32>() + solvers.drops()?,
                     pieces: r.lines.iter().map(|l| l.count).sum(),
                 });
             }

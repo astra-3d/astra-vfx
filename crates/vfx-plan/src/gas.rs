@@ -138,7 +138,7 @@ impl Gas {
     }
 }
 
-fn feeds(effect: &Effect, node: &Node, numbers: &Numbers) -> Vec<Feed> {
+pub fn feeds(effect: &Effect, node: &Node, numbers: &Numbers) -> Vec<Feed> {
     let feeds = linked(effect, node.id(), "sources").filter_map(|n| {
         let bodies = bodies(effect, n, "shapes", numbers);
         let number = |key| numbers.get(n.id(), key).unwrap_or_default();

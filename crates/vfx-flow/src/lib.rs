@@ -1,4 +1,4 @@
-//! Smoke and fire on the graphics card.
+//! Smoke, fire and liquids on the graphics card.
 //!
 //! **A map that is made anew in every step.** Space is divided into blocks of 8 × 8 × 8 cells.
 //! A flat map says where each of them lies in the pool. Every step looks where matter will be,
@@ -13,6 +13,7 @@
 
 mod drops;
 mod levels;
+mod liquid;
 mod pack;
 mod watch;
 
@@ -23,9 +24,12 @@ use wgpu::{BindGroup, Buffer, BufferUsages as Usage, CommandEncoder};
 use drops::Drops;
 pub use drops::Given;
 use levels::Levels;
+pub use liquid::Liquids;
 use watch::Watch;
 
 const GRID: &str = include_str!("shaders/grid.wgsl");
+const PLACE: &str = include_str!("shaders/place.wgsl");
+const STEP_: &str = include_str!("shaders/step.wgsl");
 /// Cells in a block, and blocks in the space.
 const CELLS: u32 = BLOCK * BLOCK * BLOCK;
 const MAP: u32 = SPACE * SPACE * SPACE;
@@ -244,14 +248,26 @@ impl Kernels {
         let shader = |label, pieces: &[&str]| Shader::new(gpu, label, pieces);
         let blocks = shader(
             "blocks",
-            &[GRID, BODIES, include_str!("shaders/blocks.wgsl")],
+            &[
+                GRID,
+                STEP_,
+                BODIES,
+                PLACE,
+                include_str!("shaders/blocks.wgsl"),
+            ],
         );
-        let move_ = shader("move", &[GRID, include_str!("shaders/move.wgsl")]);
-        let pieces = [GRID, BODIES, FORCES, include_str!("shaders/feed.wgsl")];
+        let move_ = shader("move", &[GRID, STEP_, include_str!("shaders/move.wgsl")]);
+        let pieces = [
+            GRID,
+            STEP_,
+            BODIES,
+            FORCES,
+            include_str!("shaders/feed.wgsl"),
+        ];
         let feed = shader("feed", &pieces);
         let project = shader(
             "project",
-            &[GRID, BODIES, include_str!("shaders/project.wgsl")],
+            &[GRID, STEP_, BODIES, include_str!("shaders/project.wgsl")],
         );
         Self {
             mark: blocks.kernel("mark", &[]),
@@ -290,7 +306,7 @@ impl Pool {
         let lists = [Usage::UNIFORM, none, none, none];
         let lists = lists.map(|usage| gpu.buffer("step of gas", 64, usage));
         let kernels = Kernels::new(gpu, room.blocks);
-        let levels = Levels::kernels(gpu, room.blocks);
+        let levels = Levels::kernels(gpu, room.blocks, false);
         let data = [0, 1].map(|to: usize| {
             let (old, new) = (&halves[1 - to], &halves[to]);
             let buffers = [

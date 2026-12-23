@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use vfx_draw::{Light, Shine};
-use vfx_flow::{Flow, Given};
-use vfx_gpu::{Gpu, Lines, Points, Volume};
+use vfx_flow::{Flow, Given, Liquids};
+use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
 use vfx_model::Effect;
 use vfx_plan::{Plan, STEP};
 use vfx_spark::{Bolts, Sparks};
@@ -229,6 +229,7 @@ pub struct Results {
     pub points: Vec<Points>,
     pub lines: Vec<Lines>,
     pub volumes: Vec<Volume>,
+    pub surfaces: Vec<Surface>,
     pub lights: Vec<Light>,
     /// Whether smoke is still on its way there.
     pub is_behind: bool,
@@ -242,10 +243,12 @@ pub struct Solvers {
     sparks: Sparks,
     bolts: Bolts,
     flow: Flow,
+    liquids: Liquids,
     plan: Option<Arc<Plan>>,
     run: u32,
-    /// The run that the smoke belongs to.
+    /// The runs that the smoke and the liquid belong to.
     smoke: u32,
+    wet: u32,
 }
 impl Solvers {
     pub fn new(gpu: Gpu) -> Self {
@@ -253,10 +256,12 @@ impl Solvers {
             sparks: Sparks::new(&gpu),
             bolts: Bolts::new(&gpu),
             flow: Flow::new(&gpu),
+            liquids: Liquids::new(&gpu),
             gpu,
             plan: None,
             run: 0,
             smoke: 0,
+            wet: 0,
         }
     }
     pub fn is_on(&self, gpu: &Gpu) -> bool {
@@ -284,6 +289,7 @@ impl Solvers {
         self.flow.skip(to.step);
         let due = to.step - self.flow.next();
         let due = if exact { due } else { due.min(AT_ONCE) };
+        self.pour(plan, to, edited, [playing, exact]);
         if edited {
             self.plan = Some(Arc::clone(plan));
             self.bolts.prepare(plan);
@@ -332,14 +338,39 @@ impl Solvers {
             points,
             lines,
             volumes: self.flow.volumes().collect(),
-            is_behind: self.flow.next() < to.step,
-            is_full: self.flow.is_full(),
+            surfaces: self.liquids.surfaces().collect(),
+            is_behind: self.flow.next() < to.step || self.liquids.next() < to.step,
+            is_full: self.flow.is_full() || self.liquids.is_full(),
         }
     }
-    /// Waits for the card and counts the cells of all gases.
+    /// Brings liquids to a moment, as far as one frame allows.
+    fn pour(&mut self, plan: &Plan, to: Moment, edited: bool, [playing, exact]: [bool; 2]) {
+        let again = edited && (!self.liquids.prepare(plan) || !playing);
+        if again || to.run != self.wet || to.step < self.liquids.next() {
+            self.liquids.restart();
+            self.wet = to.run;
+        }
+        self.liquids.skip(to.step);
+        let due = to.step - self.liquids.next();
+        let _span = self.gpu.span("liquid");
+        for _ in 0..if exact { due } else { due.min(AT_ONCE) } {
+            self.liquids.step(plan);
+        }
+    }
+    /// Waits for the card and counts the drops of all liquids.
+    pub fn drops(&self) -> Result<u32, String> {
+        let pools = self.liquids.filled().map_err(|e| e.to_string())?;
+        Ok(pools.iter().map(|[_, drops]| drops).sum())
+    }
+    /// Waits for the card and counts the cells of all gases and liquids.
     pub fn cells(&self) -> Result<u32, String> {
         let blocks = self.flow.filled().map_err(|e| e.to_string())?;
-        Ok(blocks.iter().map(|[there, _]| there * 512).sum())
+        let wet = self.liquids.filled().map_err(|e| e.to_string())?;
+        Ok(blocks
+            .iter()
+            .chain(&wet)
+            .map(|[there, _]| there * 512)
+            .sum())
     }
     /// Brings them there step by step, in the wind of the gases. These are one step behind.
     fn ride(&mut self, plan: &Plan, step: u32, edited: bool) {
@@ -386,8 +417,8 @@ impl Solvers {
 
 /// The lights of a step, with the results of the solvers for those that shine with them.
 fn lights(plan: &Plan, step: u32, points: &[Points], lines: &[Lines]) -> Vec<Light> {
-    // Only smoke is lit so far.
-    if plan.gas.is_empty() {
+    // Only smoke and liquids are lit so far.
+    if plan.gas.is_empty() && plan.liquids.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -551,5 +582,25 @@ mod tests {
         }
         let played = at(12, 0);
         assert!(played == at(12, 1));
+    }
+    #[test]
+    fn a_splash_is_the_same_after_a_jump() {
+        let splash = EXAMPLES.iter().find(|e| e.name == "Splash").unwrap();
+        let plan = Arc::new(Plan::new(&(splash.effect)()));
+        let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a software driver");
+        let mut solvers = Solvers::new(gpu.clone());
+        let mut to = |run, step| {
+            let r = solvers.go(&plan, Moment { run, step }, true, true);
+            // Behind the last block lies what is left from other steps.
+            let mut skin = gpu.read(&r.surfaces[0].skin).unwrap();
+            skin.truncate(solvers.cells().unwrap() as usize);
+            (solvers.drops().unwrap(), skin)
+        };
+        for step in 1..20 {
+            to(0, step);
+        }
+        let played = to(0, 20);
+        assert!(played.0 > 100_000, "{}", played.0);
+        assert!(played == to(1, 20));
     }
 }

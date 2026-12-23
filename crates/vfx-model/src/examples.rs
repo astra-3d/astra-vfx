@@ -67,7 +67,32 @@ impl Build {
 /// A ball of liquid in four colours, stirred where it starts.
 fn splash() -> Effect {
     let mut b = Build(Effect::new("Splash"));
-    let ball = b.node(Kind::Shape, "Ball", [0., 150.], &[("y", 2.)]);
+    let burst = b.node(
+        Kind::Envelope,
+        "Once",
+        [0., 20.],
+        &[
+            ("rise", 0.02),
+            ("hold", 0.05),
+            ("fall", 0.02),
+            ("peak", 50.),
+        ],
+    );
+    let ball = b.node(Kind::Shape, "Ball", [0., 170.], &[("y", 2.)]);
+    let floor = b.node(
+        Kind::Shape,
+        "Floor",
+        [230., 360.],
+        &[("width", 5.), ("height", 0.4), ("depth", 5.), ("y", -0.2)],
+    );
+    b.choose(floor, "form", "Box");
+    let rim = b.node(
+        Kind::Shape,
+        "Rim",
+        [230., 456.],
+        &[("width", 5.), ("height", 0.6), ("depth", 5.)],
+    );
+    b.choose(rim, "form", "Ring");
     let colors = b.gradient(
         "Four Colors",
         [0., 330.],
@@ -80,7 +105,7 @@ fn splash() -> Effect {
         ],
     );
     let gravity = b.node(Kind::Push, "Gravity", [230., 0.], &[]);
-    let stir = b.node(Kind::Turbulence, "Stir", [230., 86.], &[("strength", 20.)]);
+    let stir = b.node(Kind::Turbulence, "Stir", [230., 86.], &[("strength", 9.)]);
     let source = b.node(Kind::Source, "Paint", [230., 172.], &[]);
     let liquid = b.node(Kind::Liquid, "Liquid", [470., 60.], &[("cell", 0.03)]);
     let sun = b.node(
@@ -98,6 +123,9 @@ fn splash() -> Effect {
         (gravity, "force", liquid, "forces"),
         (stir, "force", liquid, "forces"),
         (source, "source", liquid, "sources"),
+        (burst, "number", source, "amount"),
+        (floor, "shape", liquid, "colliders"),
+        (rim, "shape", liquid, "colliders"),
         (colors, "color", liquid, "color"),
         (liquid, "surface", scene, "surfaces"),
         (liquid, "foam", scene, "points"),

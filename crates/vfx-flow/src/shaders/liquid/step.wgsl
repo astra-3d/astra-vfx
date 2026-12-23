@@ -1,0 +1,61 @@
+// A liquid is made of drops that carry its speed, and a grid that keeps its volume.
+struct Step {
+    origin: vec3<f32>,
+    cell: f32,
+    time: f32,
+    dt: f32,
+    seed: u32,
+    splash: f32,
+    // How much all rounds of `thicken` together even out speeds.
+    thick: f32,
+    feeds: u32,
+    forces: u32,
+    colliders: u32,
+    drains: u32,
+    // Another one in every step.
+    turn: u32,
+    is_painted: u32,
+    // How much of its speed along a wall it loses in a step.
+    stick: f32,
+}
+// Its place in cells from the corner of the space, its speed as three floats of 16 bits, and
+// its paint as the fourth. One whose x is below 0 is gone.
+struct Drop {
+    x: f32,
+    y: f32,
+    z: f32,
+    a: u32,
+    b: u32,
+}
+// Drops in a cell that is full.
+const FULL = 8.;
+
+fn place_of(d: Drop) -> vec3<f32> {
+    return vec3(d.x, d.y, d.z);
+}
+fn speed_of(d: Drop) -> vec3<f32> {
+    return vec3(unpack2x16float(d.a), unpack2x16float(d.b).x);
+}
+fn axis_of(k: u32) -> vec3<i32> {
+    return vec3(i32(k == 0u), i32(k == 1u), i32(k == 2u));
+}
+fn metres(p: vec3<f32>) -> vec3<f32> {
+    return step_.origin + p * step_.cell;
+}
+
+// The flow through the lower faces of a cell. For each face two bits say how it is known: not
+// at all, from the pressure, or from faces next to it, once or twice removed.
+struct Faces {
+    v: vec3<f32>,
+    known: u32,
+}
+fn unpacked(w: vec2<u32>) -> Faces {
+    return Faces(vec3(unpack2x16float(w.x), unpack2x16float(w.y).x), w.y >> 16u);
+}
+fn packed(f: Faces) -> vec2<u32> {
+    let last = pack2x16float(vec2(f.v.z, 0.)) & 0xffffu;
+    return vec2(pack2x16float(f.v.xy), last | (f.known << 16u));
+}
+fn how_known(known: u32, k: u32) -> u32 {
+    return (known >> (k * 2u)) & 3u;
+}

@@ -2,7 +2,7 @@
 
 An open-source tool for visual effects, for games and film: liquids, smoke, fire, lightning, particles and spells, in one graph.
 
-**It is at its beginning.** The window, the document, particles, lightning, smoke and fire work; **liquid is not simulated yet**, and nothing but pictures can be exported. [docs/status.md](docs/status.md) says exactly what works.
+**It is at its beginning.** The window, the document, particles, lightning, smoke, fire and liquids work, and nothing but pictures can be exported. [docs/status.md](docs/status.md) says exactly what works.
 
 ![The window with a fireball: the 3D view above the timeline, the node graph above the settings of the fire](docs/images/node-graph.png)
 

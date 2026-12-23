@@ -66,6 +66,43 @@ pub struct Lines {
     pub colors: Vec<[f32; 4]>,
 }
 
+/// The surface of a liquid on the graphics card, as solvers give it to drawing and exports.
+///
+/// Its blocks lie as those of a [`Volume`].
+#[derive(Clone, Debug)]
+pub struct Surface {
+    /// The map.
+    pub map: wgpu::Buffer,
+    /// The number in the map for each block that is there.
+    pub places: wgpu::Buffer,
+    /// A word for each cell, of which the lower half is a float: how far the middle of the cell
+    /// is from the surface, in cells, below 0 inside. No more than about one cell is known.
+    pub skin: wgpu::Buffer,
+    /// A bit for each block of the space that has some surface, and after them one for every
+    /// 8 x 8 x 8 blocks.
+    pub shown: wgpu::Buffer,
+    /// Drops, of which some fly on their own. Five words each: the place in cells from the
+    /// corner of the space, and four floats of 16 bits: the speed and the place in `paints`.
+    pub spray: wgpu::Buffer,
+    /// From the byte [`Self::SPRAY`] on what an indirect call needs to draw the spray with four
+    /// corners each, and then the number of the first one.
+    pub count: wgpu::Buffer,
+    /// 64 colours for the spray, as linear light.
+    pub paints: wgpu::Buffer,
+    /// A word for each cell with its paint, a byte each for the roots of red, green and blue.
+    /// None for clear water.
+    pub paint: Option<wgpu::Buffer>,
+    /// The size of a cell in metres.
+    pub cell: f32,
+    /// The lowest corner of the space in metres.
+    pub origin: [f32; 3],
+}
+
+impl Surface {
+    /// Where in [`Self::count`] the call for drawing spray is.
+    pub const SPRAY: u64 = 24;
+}
+
 /// Smoke and fire on the graphics card, as solvers give them to drawing and exports.
 ///
 /// Space has 64 blocks along each side, and a block 8 cells. The map has a number for every

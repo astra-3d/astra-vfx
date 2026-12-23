@@ -17,7 +17,7 @@ mod sort;
 
 pub use device::{Gpu, GpuError};
 pub use meter::{Made, Measured, Span, Work};
-pub use results::{Lines, Path, Points, Volume, WEIGHT};
+pub use results::{Lines, Path, Points, Surface, Volume, WEIGHT};
 pub use scan::Scan;
 pub use shader::{Kernel, Shader};
 pub use sort::Sort;

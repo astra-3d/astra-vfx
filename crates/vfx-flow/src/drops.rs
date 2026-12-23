@@ -5,7 +5,7 @@ use vfx_gpu::{Gpu, Kernel, Lines, Points, Shader};
 use vfx_plan::{Feed, NodeId};
 use wgpu::{Buffer, BufferUsages as Usage, ComputePass};
 
-use crate::{ALL, CELLS, GRID, Half};
+use crate::{ALL, CELLS, GRID, Half, STEP_};
 
 /// The result of a node of another solver, from which matter can come.
 #[derive(Clone, Debug)]
@@ -40,7 +40,11 @@ pub struct Drops {
 }
 impl Drops {
     pub fn new(gpu: &Gpu, blocks: u32) -> Self {
-        let shader = Shader::new(gpu, "drops", &[GRID, include_str!("shaders/drops.wgsl")]);
+        let shader = Shader::new(
+            gpu,
+            "drops",
+            &[GRID, STEP_, include_str!("shaders/drops.wgsl")],
+        );
         let [announce, fall, soak] =
             ["announce", "fall", "soak"].map(|entry| shader.kernel(entry, &[]));
         Self {

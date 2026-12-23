@@ -101,6 +101,7 @@ fn all(
         }
     });
     let shown = Shown {
+        surfaces: &[],
         points: points.as_slice(),
         lines: lines.as_slice(),
         volumes: volume.as_slice(),

@@ -17,6 +17,9 @@ override COLOR: i32 = 0;
 // How much nearer the outside is on the coarser grid than one of its cells.
 override NEARER: f32 = 1.;
 
+// Whether cells that are not open are air, where the pressure is 0, and not solid.
+override AIRY: bool = false;
+
 @group(0) @binding(2) var<storage, read> map: array<u32>;
 @group(0) @binding(3) var<storage, read> places: array<u32>;
 @group(0) @binding(10) var<storage, read_write> pressure: array<f32>;
@@ -195,7 +198,7 @@ fn go_up(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
         let from_ = coarse_spot(mine + other * step_);
         if from_ == NONE {
             all_ += part;
-        } else if COARSE_WHOLE || open[from_] != 0u {
+        } else if COARSE_WHOLE || AIRY || open[from_] != 0u {
             all_ += part;
             sum += pressure[from_] * part;
         }
@@ -223,14 +226,18 @@ fn widen(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
             continue;
         }
         let faces = open[at];
-        parts[6] += f32(faces >> 24u);
+        // Air within a coarse cell is no farther away for it than for the fine ones, while the
+        // cells of a coarser grid are twice as far from each other. So it holds twice as much.
+        // With less, corrections are too large, and the pressure at a surface runs away.
+        parts[6] += f32(faces >> 24u) * select(1., 2., AIRY);
         for (var side = 0u; side < 6u; side++) {
             let width = f32((faces >> (side * 4u)) & 15u);
             let is_outer = part[side >> 1u] == i32(side & 1u);
             let next = spot(c + way(side));
             let ends = next == NONE || (WHOLE && open[next] == 0u);
-            if ends && COARSE_WHOLE {
-                parts[6] += width;
+            let is_air = AIRY && next != NONE && open[next] == 0u;
+            if (ends && COARSE_WHOLE) || is_air {
+                parts[6] += width * select(1., 2., AIRY);
             } else if is_outer {
                 parts[side] += width * select(1., NEARER, ends);
             }

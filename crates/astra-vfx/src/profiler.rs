@@ -23,6 +23,9 @@ const ROW: f32 = 22.;
 
 type Answer = Arc<Mutex<Option<Result<Profile, String>>>>;
 /// A measurement on its way.
+/// The picture that is measured. Small in tests, as some machines draw with the processor.
+const SIZE: [u32; 2] = if cfg!(test) { [64, 64] } else { [1600, 1300] };
+
 #[derive(Clone)]
 struct Job {
     done: Arc<AtomicU32>,
@@ -59,7 +62,7 @@ impl Measuring {
         let effect = (*document.effect()).clone();
         let mine = job.clone();
         std::thread::spawn(move || {
-            let found = profile::measure(&effect, [1600, 1300], &mine.done);
+            let found = profile::measure(&effect, SIZE, &mine.done);
             *mine.answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
         });
         self.job.set(Some(job));

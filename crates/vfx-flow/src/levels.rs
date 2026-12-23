@@ -81,7 +81,8 @@ impl Levels {
         let [.., last] = Level::all(blocks);
         last.base + last.cells()
     }
-    pub fn kernels(gpu: &Gpu, blocks: u32) -> Vec<Programs> {
+    /// `airy` where cells that are not open are air and not solid.
+    pub fn kernels(gpu: &Gpu, blocks: u32, airy: bool) -> Vec<Programs> {
         let pieces = [GRID, include_str!("shaders/levels.wgsl")];
         let shader = Shader::new(gpu, "levels", &pieces);
         let levels = Level::all(blocks);
@@ -92,6 +93,7 @@ impl Levels {
                 ("SIDE", f64::from(level.side)),
                 ("BASE", f64::from(level.base)),
                 ("WHOLE", number(level.whole)),
+                ("AIRY", number(airy)),
             ];
             let relax = [0., 1.].map(|color| {
                 let mut constants = constants.clone();

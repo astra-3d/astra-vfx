@@ -17,7 +17,7 @@ use vfx_draw::Eye;
 use vfx_model::{Carries, Effect, EffectError, Holds, Kind, Link, Node, NodeId, Value};
 
 /// Solvers that do nothing yet.
-const WAITING: [Kind; 1] = [Kind::Liquid];
+const WAITING: [Kind; 0] = [];
 /// Steps that can be undone.
 const STEPS: usize = 300;
 /// The largest file that is read, in bytes. The model has the same limit for text.

@@ -1,13 +1,14 @@
 //! Draws effects, for the window and for pictures alike.
 //!
 //! So far these are the stage, with a floor and the outlines of shapes, particles,
-//! lightning, smoke and fire.
+//! lightning, smoke, fire and liquids.
 
 mod eye;
 mod fog;
 mod glow;
 mod outline;
 mod stage;
+mod wet;
 
 pub use eye::Eye;
 pub use fog::{Light, Shine};

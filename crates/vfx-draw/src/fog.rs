@@ -32,6 +32,26 @@ pub enum Shine {
     Lines(Lines),
 }
 
+/// The direction to the brightest sun, which gives the shadows, with the light of all.
+pub fn sun(lights: &[Light]) -> (Vec3, [f32; 3]) {
+    let mut found: Option<(Vec3, [f32; 3], f32)> = None;
+    for light in lights {
+        let Shine::Sun(way) = light.shine else {
+            continue;
+        };
+        let bright = light.color.iter().sum::<f32>();
+        found = Some(match found {
+            None => (way, light.color, bright),
+            Some((old, color, most)) => {
+                let way = if bright > most { way } else { old };
+                let color = [0, 1, 2].map(|i| color[i] + light.color[i]);
+                (way, color, most.max(bright))
+            }
+        });
+    }
+    found.map_or((SUN, [1.; 3]), |(way, color, _)| (way, color))
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Look {
@@ -167,7 +187,6 @@ impl Fog {
         lights: &[Light],
     ) -> (u32, Vec3, [f32; 3]) {
         let mut lamps: Vec<Lamp> = Vec::new();
-        let mut sun: Option<(Vec3, [f32; 3])> = None;
         let mut used = 0;
         for light in lights {
             let picked = PICKED.min(LAMPS - lamps.len());
@@ -180,19 +199,7 @@ impl Fog {
                 all: 0,
             };
             let (kernel, data) = match &light.shine {
-                Shine::Sun(way) => {
-                    // The brightest gives the shadows, with the light of all.
-                    let sum = |c: [f32; 3]| c.iter().sum::<f32>();
-                    sun = Some(sun.map_or((*way, light.color), |(old, color)| {
-                        let way = if sum(light.color) > sum(color) {
-                            *way
-                        } else {
-                            old
-                        };
-                        (way, [0, 1, 2].map(|i| color[i] + light.color[i]))
-                    }));
-                    continue;
-                }
+                Shine::Sun(_) => continue,
                 Shine::Lamp(place) => {
                     if picked > 0 {
                         lamps.push(Lamp {
@@ -232,7 +239,7 @@ impl Fog {
         }
         gpu.queue
             .write_buffer(&self.lamps, 0, bytemuck::cast_slice(&lamps));
-        let (way, color) = sun.unwrap_or((SUN, [1.; 3]));
+        let (way, color) = sun(lights);
         (lamps.len() as u32, way, color)
     }
     /// Fills the whole of `views`, which have so many pixels: the light, and what is hidden.

@@ -14,6 +14,7 @@ As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is don
 - **Particles** (`vfx-plan`, `vfx-spark`): start in or on shapes, fly, are moved by all five forces, hit colliders, have trails and colours, glow and flicker. *Variety* makes most of them small and short-lived and few large and fast, and lets bursts fly in uneven jets. Trails longer than a tenth of a second bend along the way that was flown. With *Splits*, some burst into up to eight smaller ones on their way. Smoke or fire linked to *Wind* takes them along. An effect with an *Envelope* starts over when it ends; others go on. An edit shows while it plays.
 - **Lightning** (`vfx-plan`, `vfx-spark`): strikes from one shape to another, feels its way, flashes and goes out flickering, with forks and twigs; the end shape and colliders stop it. It needs both a *Start* and an *End*.
 - **Smoke and fire** (`vfx-plan`, `vfx-flow`): come from shapes, particles and lightning, rise when hot, burn and expand, fade and cool, are pushed by all forces and flow around colliders. Blocks are there only where matter is. *Smoke color* and *Fire color* take gradients. An edit shows while it plays; standing still, the effect is played again up to that moment.
+- **Liquid** (`vfx-plan`, `vfx-flow`, `vfx-draw`): comes from shapes, falls, splashes, flows around colliders, comes to rest without losing volume, and vanishes in drains. From water to slime with *Thickness*, from calm to lively with *Splash*. Clear, or painted by a gradient across its source, and paints mix. Single drops fly as spray, without cells.
 - **Light on smoke** (`vfx-plan`, `vfx-draw`): from fire, from *Light* nodes that are a sun or a lamp, and from particles and lightning linked to one. Without a sun in the effect there is a white one, with a blue sky. Smoke hides sparks and lightning behind it.
 - **The 3D view**, left of the graph: particles, lightning, smoke with its own shadows, fire, a floor and the outlines of all *Shape* nodes that are on, the selected ones in another colour. Click a shape to select it, and move, turn or size it with handles. Drag to turn, with Shift or another button to move, scroll to zoom, F or a double-click to see everything; edits leave the camera where it is. Space plays and pauses.
 - **The profiler**, below the 3D view and as `astra-vfx --example Fireball --profile`: what every part of every node and of the drawing costs on the graphics card and on the processor, on average and at worst and when, how much there is of everything, the memory, and buffers that are made while it plays.
@@ -23,7 +24,9 @@ As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is don
 ## Not there yet
 
 - The window itself cannot tell what each pass costs, as Astra does not ask the graphics card for that. The profiler measures on a device of its own; of the window it shows the length of frames and the work of the processor.
-- **Liquid is not simulated.** *Scene* and *Picture Sheet* do nothing either: all particles, bolts, gases and lights that are on are drawn, linked to a scene or not. The settings of these nodes are a first draft: what a solver really needs shows when it is built, and until the first release files may break.
+- Liquid: *Tension* and the *Foam* output do nothing yet, and sources give liquid only from shapes, not from particles or lines. Clear water does not bend what is behind it, so it looks pale; paint looks better. Lamps and fire do not light it, only a sun and the sky, and it throws no shadow on the floor. Smoke is always drawn over it. Neither pushes the other. A liquid can have a million drops and touch 2 million cells; what is beyond that is cut off, and the status line says so. The thickest one still flows, slower the larger the cells are.
+- *Scene* and *Picture Sheet* do nothing: everything that is on is drawn, linked to a scene or not. The settings of all these nodes are a first draft, and until the first release files may break.
+- Smoke can seep through a wall that lies exactly between two cells, as such faces count as half open. Liquid does not.
 - Gas: one *Gas* node can fill 4.2 million cells in a space of 512 cells along each side, and takes about 245 MB for that, whether it is filled or not. What does not fit is cut off, and the line at the bottom of the window says so; it does not for what leaves the space. Sources too large for the space get larger cells than the setting says. Matter from points and lines has no speed of its own, and is at most 4 cells thick. Colliders stand still for the flow, even when they move. There is no frame cache, so jumping back plays everything again.
 - Light: it falls only on smoke. Lamps and fire are counted once for each block of 8 cells, so in very thick smoke their light is coarse. At most 128 lamps, and 24 of all particles or pieces of a *Light* stand for the rest. Smoke between a block and the fire beside it does not weaken that light.
 - Smoke hides sparks and lightning by three distances for each pixel, so in thin smoke with gaps they can be a little too bright or too dark. They hide nothing themselves.
@@ -78,6 +81,11 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 | *Fireball*, 3.2 s, its largest | 1,464,000 | 17.7 ms |
 | *Thunderstorm*, 2 s | 637,000 | 9.1 ms |
 | *Thunderstorm*, 4 s, its largest | 1,059,000 | 13.5 ms |
+| *Splash*, 0.8 s | 285,000 and 206,000 drops | 11.6 ms |
+| *Splash*, 1.5 s, its largest | 1,269,000 and 206,000 drops | 35.8 ms |
+| *Splash*, 4.6 s | 380,000 and 123,000 drops | 13.3 ms |
+
+**_Splash_ takes twice as long as it may while it splashes**, for about two seconds, and plays slower there. Drawing its surface takes 40 %. The target of a million drops in 14 ms has not been measured.
 
 **The end of *Fireball* is over the 16.7 ms that 60 frames a second allow**, in about 25 of its 195 steps. Most goes into drawing smoke (a third), the pressure (a quarter) and moving (a fifth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.5 ms.
 

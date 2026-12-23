@@ -4,24 +4,6 @@ override BLOCKS: u32;
 const NONE = 0xffffffffu;
 const SPAN = 512;
 
-struct Step {
-    // The lowest corner of the space.
-    origin: vec3<f32>,
-    // The size of a cell.
-    cell: f32,
-    time: f32,
-    dt: f32,
-    seed: u32,
-    rise: f32,
-    swirl: f32,
-    burn: f32,
-    spread: f32,
-    fade: f32,
-    cool: f32,
-    feeds: u32,
-    forces: u32,
-    colliders: u32,
-}
 struct Feed {
     body: u32,
     bodies: u32,

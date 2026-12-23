@@ -1,7 +1,8 @@
 use bytemuck::{Pod, Zeroable};
-use vfx_gpu::{Gpu, Lines, Points, Volume};
+use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
 
 use crate::fog::{Fog, Light};
+use crate::wet::Wet;
 use crate::{Eye, Target};
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -38,6 +39,8 @@ pub struct Shown<'a> {
     pub lines: &'a [Lines],
     /// Smoke and fire.
     pub volumes: &'a [Volume],
+    /// Liquids.
+    pub surfaces: &'a [Surface],
     /// What shines on smoke.
     pub lights: &'a [Light],
 }
@@ -53,6 +56,8 @@ pub struct Glow {
     develop: wgpu::RenderPipeline,
     /// Only made once there is smoke, as few effects need it.
     fog: Option<Fog>,
+    /// The same for liquids.
+    wet: Option<Wet>,
     sampler: wgpu::Sampler,
     looks: Vec<wgpu::Buffer>,
     pictures: Option<Pictures>,
@@ -146,6 +151,7 @@ impl Glow {
             larger: whole("larger", LIGHT, add),
             develop: whole("develop", format, over),
             fog: None,
+            wet: None,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("glow"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -227,10 +233,11 @@ impl Glow {
             points,
             lines,
             volumes,
-            ..
+            surfaces,
+            lights,
         } = shown;
         let is_dark = points.iter().all(|p| p.count == 0) && lines.iter().all(|l| l.count == 0);
-        if is_dark && volumes.is_empty() {
+        if is_dark && volumes.is_empty() && surfaces.is_empty() {
             return;
         }
         let size = target.size.map(|v| v.max(1));
@@ -252,8 +259,25 @@ impl Glow {
                 shown,
             );
         }
-        // Without smoke nothing is hidden, and an empty picture says so.
-        let hidden = if volumes.is_empty() {
+        let mut wet = Vec::new();
+        if !surfaces.is_empty() {
+            let liquid = self.wet.get_or_insert_with(|| Wet::new(&self.gpu, LIGHT));
+            wet = liquid.prepare(&self.gpu, size, eye, (surfaces, lights), false);
+            if !is_dark {
+                let half = size.map(|v| (v / 2).max(1));
+                let groups = liquid.prepare(&self.gpu, half, eye, (surfaces, lights), true);
+                let load = if volumes.is_empty() {
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                } else {
+                    wgpu::LoadOp::Load
+                };
+                let views = [(&pictures.hidden, load)];
+                let mut pass = self.gpu.draw(encoder, "liquid: what it hides", views);
+                liquid.draw(&mut pass, &groups, true);
+            }
+        }
+        // Without smoke and liquid nothing is hidden, and an empty picture says so.
+        let hidden = if volumes.is_empty() && surfaces.is_empty() {
             &pictures.nothing
         } else {
             &pictures.hidden
@@ -346,10 +370,15 @@ impl Glow {
         let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         {
             // How opaque the light is, only smoke says.
-            let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-            let mut pass =
-                self.gpu
-                    .draw(encoder, "sparks and lines", [(&pictures.views[0], clear)]);
+            let mut load = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+            if let Some(liquid) = self.wet.as_ref().filter(|_| !wet.is_empty()) {
+                let views = [(&pictures.views[0], load)];
+                let mut pass = self.gpu.draw(encoder, "liquid: draw", views);
+                liquid.draw(&mut pass, &wet, false);
+                load = wgpu::LoadOp::Load;
+            }
+            let views = [(&pictures.views[0], load)];
+            let mut pass = self.gpu.draw(encoder, "sparks and lines", views);
             if !volumes.is_empty() {
                 pass.set_pipeline(&self.larger);
                 pass.set_bind_group(0, &pictures.fog.1, &[]);
