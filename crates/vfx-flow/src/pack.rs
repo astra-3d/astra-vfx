@@ -60,47 +60,40 @@ pub struct WetHead {
     is_painted: u32,
     stick: f32,
 }
-/// The numbers for each part of a step, and the lists that all parts share.
+/// The numbers of a step, and its lists.
 pub struct WetPacked {
-    pub heads: Vec<WetHead>,
+    pub head: WetHead,
     pub bodies: Vec<PackedBody>,
     pub feeds: Vec<PackedFeed>,
     pub forces: Vec<PackedForce>,
 }
-/// In `parts` equal parts of a step, in each of which speeds are evened out by no more than `most`.
-pub fn wet(
-    liquid: &Liquid,
-    room: &LiquidRoom,
-    step: u32,
-    seed: u32,
-    (parts, most): (u32, f32),
-) -> WetPacked {
+/// Speeds are evened out by no more than `most`.
+pub fn wet(liquid: &Liquid, room: &LiquidRoom, step: u32, seed: u32, most: f32) -> WetPacked {
     let solid = liquid.colliders.iter().chain(&liquid.drains);
     let mut bodies: Vec<_> = solid.map(PackedBody::new).collect();
     let feeds = feeds(&liquid.feeds, &mut bodies);
     let forces = forces(&liquid.forces, &mut bodies);
-    let dt = STEP / parts as f32;
     // In m²/s.
     let thick = liquid.thickness * liquid.thickness * 4.;
-    let heads = (0..parts).map(|part| WetHead {
+    let head = WetHead {
         origin: room.origin.into(),
         cell: room.cell,
-        time: step as f32 * STEP + part as f32 * dt,
-        dt,
+        time: step as f32 * STEP,
+        dt: STEP,
         seed: seed ^ liquid.id.0.wrapping_mul(0x9e37_79b9),
         splash: liquid.splash * (1. - liquid.thickness),
         // A round spreads by a sixth of a cell squared. More than this would swing.
-        thick: (6. * thick * dt / (room.cell * room.cell)).min(most),
+        thick: (6. * thick * STEP / (room.cell * room.cell)).min(most),
         feeds: feeds.len() as u32,
         forces: forces.len() as u32,
         colliders: liquid.colliders.len() as u32,
         drains: liquid.drains.len() as u32,
-        turn: step * parts + part,
+        turn: step,
         is_painted: room.colors.is_some().into(),
-        stick: 1. - (-liquid.thickness * liquid.thickness * 60. * dt).exp(),
-    });
+        stick: 1. - (-liquid.thickness * liquid.thickness * 60. * STEP).exp(),
+    };
     WetPacked {
-        heads: heads.collect(),
+        head,
         bodies,
         feeds,
         forces,

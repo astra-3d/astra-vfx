@@ -9,6 +9,8 @@
 @group(0) @binding(13) var<storage, read> bodies: array<Body>;
 @group(0) @binding(15) var<storage, read> forces: array<Force>;
 
+const HOPS = 2u;
+
 struct Found {
     v: vec3<f32>,
     // Where it is known.
@@ -91,26 +93,36 @@ fn move_(@builtin(global_invocation_id) id: vec3<u32>) {
         v *= exp(-slow * step_.dt);
     }
     // Its own speed and what changed keep it lively. The speed of the grid calms it.
-    v = select(v, mix(here.v, v + here.change, step_.splash), here.is_known);
-    let on_way = select(v, here.v, here.is_known);
-    let half_way = flow_at(p + clamp(on_way * scale * 0.5, vec3(-6.), vec3(6.)), false);
-    p += clamp(select(on_way, half_way.v, half_way.is_known) * scale, vec3(-12.), vec3(12.));
-
+    let lively = step_.splash * step_.splash;
+    v = select(v, mix(here.v, v + here.change, lively), here.is_known);
+    // In two parts through the same flow, as a fast one goes through several cells.
     var at = metres(p);
-    for (var k = 0u; k < step_.colliders; k++) {
-        let b = bodies[k];
-        let q = seen(b, at);
-        let into = step_.cell * 0.1 - away(b, q);
-        if into > 0. {
-            let n = turned(b.turn, outwards(b, q));
-            at += n * into;
-            v -= n * min(dot(v, n), 0.);
+    for (var part = 0u; part < HOPS; part++) {
+        var first = here;
+        if part > 0u {
+            first = flow_at(p, false);
         }
-        if into > -step_.cell * 0.6 {
-            v *= 1. - step_.stick;
+        let hop = scale / f32(HOPS);
+        let on_way = select(v, first.v, first.is_known);
+        let half_way = flow_at(p + clamp(on_way * hop * 0.5, vec3(-6.), vec3(6.)), false);
+        p += clamp(select(on_way, half_way.v, half_way.is_known) * hop, vec3(-12.), vec3(12.));
+        at = metres(p);
+        for (var k = 0u; k < step_.colliders; k++) {
+            let b = bodies[k];
+            let q = seen(b, at);
+            let far = away(b, q);
+            let into = step_.cell * 0.1 - far;
+            if into > 0. {
+                let n = turned(b.turn, outwards(b, q));
+                at += n * into;
+                v -= n * min(dot(v, n), 0.);
+            }
+            if into > -step_.cell * 0.6 {
+                v *= 1. - step_.stick / f32(HOPS);
+            }
         }
+        p = (at - step_.origin) / step_.cell;
     }
-    p = (at - step_.origin) / step_.cell;
     var is_gone = any(p < vec3(4.)) || any(p > vec3(f32(SPAN) - 4.)) || !all(abs(v) < vec3(1e4));
     for (var k = 0u; k < step_.drains; k++) {
         let b = bodies[step_.colliders + k];

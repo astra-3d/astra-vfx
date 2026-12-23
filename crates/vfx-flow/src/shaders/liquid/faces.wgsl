@@ -178,8 +178,8 @@ fn carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
     }
     pressure[at] = p;
 }
-// The share of what is too much that has to leave in a part of a step.
-const PART = 0.06;
+// The share of what is too much that has to leave in a step.
+const PART = 0.12;
 @compute @workgroup_size(256)
 fn gather_sides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;

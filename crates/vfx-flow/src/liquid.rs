@@ -14,11 +14,6 @@ use crate::levels::Levels;
 use crate::watch::Watch;
 use crate::{ALL, CELLS, GRID, MAP, PLACE, pack};
 
-/// A step is done in so many parts, as drops fly through several cells in one. It has to be
-/// even: buffers come in pairs, and each part then always writes the same one.
-const PARTS: usize = 2;
-/// The half that the last part writes.
-const LAST: usize = (PARTS - 1) % 2;
 /// How much each round of evening out the speeds of thick liquid does, as a share of what is
 /// stable for one alone: from super time stepping (Alexiades and others 1996) with a damping of
 /// 0.02, in the order in which errors grow least.
@@ -111,15 +106,20 @@ impl Liquids {
             debug_assert_eq!(pool.room.id, liquid.id);
             self.gpu.work_for(Some(liquid.id.0));
             pool.upload(&self.gpu, liquid, self.next, seed);
-            pool.record(&self.gpu, encoder, liquid);
+            pool.record(&self.gpu, encoder, liquid, self.next as usize % 2);
         }
         self.gpu.work_for(None);
         self.next += 1;
     }
+    /// Which half of all pairs the last step wrote. Steps take turns.
+    fn last(&self) -> usize {
+        (self.next as usize + 1) % 2
+    }
     /// The surfaces as they are after the last step.
     pub fn surfaces(&self) -> impl Iterator<Item = Surface> {
-        self.pools.iter().map(|pool| {
-            let half = &pool.halves[LAST];
+        let last = self.last();
+        self.pools.iter().map(move |pool| {
+            let half = &pool.halves[last];
             let colors = pool.room.colors.as_ref();
             Surface {
                 map: half.map.clone(),
@@ -154,7 +154,7 @@ impl Liquids {
     /// When the card is gone.
     pub fn filled(&self) -> Result<Vec<[u32; 2]>, vfx_gpu::GpuError> {
         let read = self.pools.iter().map(|p| {
-            let half = &p.halves[LAST];
+            let half = &p.halves[self.last()];
             let blocks = self.gpu.read(&half.groups)?[25];
             Ok([blocks, self.gpu.read(&half.count)?[0]])
         });
@@ -167,7 +167,7 @@ impl Liquids {
     ///
     /// When the card is gone.
     pub fn drops(&self, liquid: usize) -> Result<Vec<u32>, vfx_gpu::GpuError> {
-        let half = &self.pools[liquid].halves[LAST];
+        let half = &self.pools[liquid].halves[self.last()];
         let count = self.gpu.read(&half.count)?[0];
         let mut words = self.gpu.read(&half.drops)?;
         words.truncate((count * DROP) as usize);
@@ -189,8 +189,8 @@ struct Pool {
     /// How many shapes it flows around.
     solids: u32,
     halves: [Half; 2],
-    /// The numbers of each part, then shapes, sources and forces.
-    heads: Vec<Buffer>,
+    /// The numbers of a step, then shapes, sources and forces.
+    head: Buffer,
     lists: [Buffer; 3],
     marks: Buffer,
     crowd: Buffer,
@@ -211,7 +211,7 @@ struct Pool {
     scans: [Scan; 2],
     watches: [Watch; 2],
     kernels: Kernels,
-    /// One for each of [`ROUNDS`], with its data for each part.
+    /// One for each of [`ROUNDS`], with its data for each half.
     thicken: Vec<Kernel>,
     data: Vec<(Data, Vec<BindGroup>)>,
 }
@@ -395,9 +395,7 @@ impl Pool {
             room: room.clone(),
             solids: 0,
             halves,
-            heads: (0..PARTS)
-                .map(|_| gpu.buffer("step of liquid", 16, Usage::UNIFORM))
-                .collect(),
+            head: gpu.buffer("step of liquid", 16, Usage::UNIFORM),
             lists: [(); 3].map(|()| gpu.buffer("lists of liquid", 64, none)),
             marks: gpu.buffer("marks", MAP, none),
             crowd: gpu.buffer("drops in blocks", MAP, none),
@@ -432,10 +430,10 @@ impl Pool {
             .collect()
     }
     fn bind(&mut self) {
-        let data = (0..PARTS).map(|part| {
-            let (old, new) = (&self.halves[1 - part % 2], &self.halves[part % 2]);
+        let data = [0, 1].map(|half| {
+            let (old, new) = (&self.halves[1 - half], &self.halves[half]);
             let buffers = Buffers {
-                head: &self.heads[part],
+                head: &self.head,
                 bodies: &self.lists[0],
                 feeds: &self.lists[1],
                 forces: &self.lists[2],
@@ -480,7 +478,7 @@ impl Pool {
             let rounds = rounds.collect();
             (Data::of(&self.kernels, &buffers), rounds)
         });
-        self.data = data.collect();
+        self.data = data.into();
     }
     fn paint(&self, gpu: &Gpu) {
         if let Some(colors) = &self.room.colors {
@@ -490,16 +488,9 @@ impl Pool {
     }
     fn upload(&mut self, gpu: &Gpu, liquid: &Liquid, step: u32, seed: u32) {
         self.solids = liquid.colliders.len() as u32;
-        let packed = pack::wet(
-            liquid,
-            &self.room,
-            step,
-            seed,
-            (PARTS as u32, ROUNDS.iter().sum()),
-        );
-        for (buffer, head) in self.heads.iter().zip(&packed.heads) {
-            gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(head));
-        }
+        let packed = pack::wet(liquid, &self.room, step, seed, ROUNDS.iter().sum());
+        gpu.queue
+            .write_buffer(&self.head, 0, bytemuck::bytes_of(&packed.head));
         let lists: [&[u8]; 3] = [
             bytemuck::cast_slice(&packed.bodies),
             bytemuck::cast_slice(&packed.feeds),
@@ -519,90 +510,89 @@ impl Pool {
             self.bind();
         }
     }
-    fn record(&mut self, gpu: &Gpu, encoder: &mut CommandEncoder, liquid: &Liquid) {
+    /// Writes this half of all pairs, and reads the other.
+    fn record(&mut self, gpu: &Gpu, encoder: &mut CommandEncoder, liquid: &Liquid, half: usize) {
         let k = &self.kernels;
-        for (part, (d, rounds)) in self.data.iter().enumerate() {
-            let (old, new) = (&self.halves[1 - part % 2], &self.halves[part % 2]);
-            // For all cells, and for all drops as they were and as they are.
-            let cells = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
-                kernel.run(pass, data, &new.groups, ALL);
-            };
-            let before = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
-                kernel.run(pass, data, &old.count, 4);
-            };
-            let drops = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
-                kernel.run(pass, data, &new.count, 4);
-            };
-            encoder.clear_buffer(&self.tallies, 0, None);
-            encoder.clear_buffer(&self.crowd, 0, None);
-            for buffer in [&self.near, &self.call] {
-                encoder.clear_buffer(buffer, 0, None);
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "blocks");
-                before(pass, &k.meet, &d.meet);
-                before(pass, &k.mark, &d.mark);
-                k.gather.times(pass, &d.gather, MAP / 256);
-                self.scans[0].run(pass);
-                k.place.times(pass, &d.place, MAP / 256);
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "sort");
-                before(pass, &k.tally, &d.tally);
-                self.scans[1].run(pass);
-                before(pass, &k.sort, &d.sort);
-                k.count_sorted.once(pass, &d.count_sorted);
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "collect");
-                cells(pass, &k.wipe, &d.wipe);
-                drops(pass, &k.collect, &d.collect);
-                if liquid.feeds.iter().any(|f| f.amount > 0.) {
-                    cells(pass, &k.feed, &d.feed);
-                    k.count_fed.once(pass, &d.count_fed);
-                }
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "faces");
-                cells(pass, &k.faces, &d.faces);
-            }
-            if liquid.thickness > 0. {
-                let pass = &mut gpu.compute(encoder, "thicken");
-                for (k, data) in self.thicken.iter().zip(rounds) {
-                    cells(pass, k, data);
-                }
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "pressure: before");
-                cells(pass, &k.openings, &d.openings);
-                cells(pass, &k.carry, &d.carry);
-                cells(pass, &k.gather_sides, &d.gather_sides);
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "pressure: levels");
-                d.levels.widen(pass, &new.groups);
-                d.levels.round(pass, &new.groups);
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "pressure: after");
-                cells(pass, &k.press, &d.press);
-                cells(pass, &k.extend, &d.extend);
-                cells(pass, &k.extend_more, &d.extend_more);
-            }
-            {
-                let pass = &mut gpu.compute(encoder, "move");
-                drops(pass, &k.move_, &d.move_);
-            }
-            if part + 1 == PARTS {
-                let pass = &mut gpu.compute(encoder, "skin");
-                cells(pass, &k.skin, &d.skin);
-                cells(pass, &k.smooth, &d.smooth);
-                cells(pass, &k.smooth_back, &d.smooth_back);
-                cells(pass, &k.net, &d.net);
-                k.net_done.once(pass, &d.net_done);
+        let (d, rounds) = &self.data[half];
+        let (old, new) = (&self.halves[1 - half], &self.halves[half]);
+        // For all cells, and for all drops as they were and as they are.
+        let cells = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
+            kernel.run(pass, data, &new.groups, ALL);
+        };
+        let before = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
+            kernel.run(pass, data, &old.count, 4);
+        };
+        let drops = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
+            kernel.run(pass, data, &new.count, 4);
+        };
+        encoder.clear_buffer(&self.tallies, 0, None);
+        encoder.clear_buffer(&self.crowd, 0, None);
+        for buffer in [&self.near, &self.call] {
+            encoder.clear_buffer(buffer, 0, None);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "blocks");
+            before(pass, &k.meet, &d.meet);
+            before(pass, &k.mark, &d.mark);
+            k.gather.times(pass, &d.gather, MAP / 256);
+            self.scans[0].run(pass);
+            k.place.times(pass, &d.place, MAP / 256);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "sort");
+            before(pass, &k.tally, &d.tally);
+            self.scans[1].run(pass);
+            before(pass, &k.sort, &d.sort);
+            k.count_sorted.once(pass, &d.count_sorted);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "collect");
+            cells(pass, &k.wipe, &d.wipe);
+            drops(pass, &k.collect, &d.collect);
+            if liquid.feeds.iter().any(|f| f.amount > 0.) {
+                cells(pass, &k.feed, &d.feed);
+                k.count_fed.once(pass, &d.count_fed);
             }
         }
-        let new = &self.halves[LAST];
+        {
+            let pass = &mut gpu.compute(encoder, "faces");
+            cells(pass, &k.faces, &d.faces);
+        }
+        if liquid.thickness > 0. {
+            let pass = &mut gpu.compute(encoder, "thicken");
+            for (k, data) in self.thicken.iter().zip(rounds) {
+                cells(pass, k, data);
+            }
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "pressure: before");
+            cells(pass, &k.openings, &d.openings);
+            cells(pass, &k.carry, &d.carry);
+            cells(pass, &k.gather_sides, &d.gather_sides);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "pressure: levels");
+            d.levels.widen(pass, &new.groups);
+            d.levels.round(pass, &new.groups);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "pressure: after");
+            cells(pass, &k.press, &d.press);
+            cells(pass, &k.extend, &d.extend);
+            cells(pass, &k.extend_more, &d.extend_more);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "move");
+            drops(pass, &k.move_, &d.move_);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "skin");
+            cells(pass, &k.skin, &d.skin);
+            cells(pass, &k.smooth, &d.smooth);
+            cells(pass, &k.smooth_back, &d.smooth_back);
+            cells(pass, &k.net, &d.net);
+            k.net_done.once(pass, &d.net_done);
+        }
         self.watches[0].record(encoder, &new.groups, 24 * 4);
         self.watches[1].record(encoder, &new.count, 4 * 4);
     }
