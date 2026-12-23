@@ -1,24 +1,13 @@
-// Surfaces of liquids. A ray for each pixel goes from block to block over the map, then as far
-// as the surface is away, until it is there.
-struct Look {
-    position: vec4<f32>,
-    right: vec4<f32>,
-    up: vec4<f32>,
-    forward: vec4<f32>,
-    origin: vec3<f32>,
-    cell: f32,
-    sun: vec3<f32>,
-    // 1 if it is painted, 2 if it is clear and there is a picture of what is behind.
-    kind: u32,
-    sun_color: vec4<f32>,
-    sky_color: vec4<f32>,
-}
+// Surfaces of liquids, from the pieces that the solver made.
 @group(0) @binding(0) var<uniform> look: Look;
 @group(0) @binding(1) var<storage, read> map: array<u32>;
 @group(0) @binding(2) var<storage, read> skin: array<u32>;
 @group(0) @binding(3) var<storage, read> paint: array<u32>;
-@group(0) @binding(4) var<storage, read> shown: array<u32>;
-@group(0) @binding(8) var<storage, read> parts: array<u32>;
+@group(0) @binding(4) var<storage, read> places: array<u32>;
+@group(0) @binding(8) var<storage, read> pieces: array<u32>;
+@group(0) @binding(11) var<storage, read> corners: array<u32>;
+@group(0) @binding(12) var<storage, read> slopes: array<u32>;
+@group(0) @binding(13) var shade: texture_depth_2d;
 @group(0) @binding(9) var behind: texture_2d<f32>;
 @group(0) @binding(10) var smooth_: sampler;
 
@@ -85,102 +74,82 @@ fn upright(p: vec3<f32>) -> vec3<f32> {
     return n / max(length(n), 1e-6);
 }
 
-fn is_shown(n: i32) -> bool {
-    return ((shown[n >> 5u] >> (u32(n) & 31u)) & 1u) == 1u;
-}
-
-struct Whole {
+struct Skin {
     @builtin(position) at: vec4<f32>,
-    @location(0) spot: vec2<f32>,
+    // In cells from the corner of the space.
+    @location(0) p: vec3<f32>,
+    @location(1) n: vec3<f32>,
+}
+struct Corner {
+    p: vec3<f32>,
+    id: u32,
+}
+fn axis_of(k: u32) -> vec3<i32> {
+    return vec3(i32(k == 0u), i32(k == 1u), i32(k == 2u));
+}
+// One corner of a piece. Where the block of one is missing, the piece ends at its first corner.
+fn corner_of(piece: u32, i: u32) -> Corner {
+    let at = piece & 0xffffffu;
+    let k = (piece >> 24u) & 3u;
+    let n = places[at >> 9u];
+    let b = vec3<i32>(vec3(n & 63u, (n >> 6u) & 63u, n >> 12u));
+    let c = b * 8 + vec3<i32>(vec3(at & 7u, (at >> 3u) & 7u, (at >> 6u) & 7u));
+    // Those that face the lower side go around the other way.
+    let turn = select(i, ((i & 1u) << 1u) | (i >> 1u), ((piece >> 26u) & 1u) == 1u);
+    var from_ = c - axis_of((k + 1u) % 3u) * i32(turn & 1u) - axis_of((k + 2u) % 3u) * i32(turn >> 1u);
+    var id = cell_at(from_);
+    if id == NONE {
+        from_ = c;
+        id = at;
+    }
+    let w = corners[id];
+    let in_ = vec3(f32(w & 1023u), f32((w >> 10u) & 1023u), f32((w >> 20u) & 1023u)) / 1023.;
+    return Corner(vec3<f32>(from_) + 0.5 + in_, id);
+}
+fn slope_of(id: u32) -> vec3<f32> {
+    let f = unpack2x16snorm(slopes[id]);
+    let z = 1. - abs(f.x) - abs(f.y);
+    let over = max(-z, 0.);
+    return normalize(vec3(f + select(vec2(over), vec2(-over), f >= vec2(0.)), z));
+}
+// The share of the sun that comes to a place on the surface, in metres.
+fn sun_at(place: vec3<f32>, n: vec3<f32>) -> f32 {
+    let to = place + n * look.cell - look.sun_middle.xyz;
+    let at = vec2(dot(to, look.sun_right.xyz), -dot(to, look.sun_up.xyz)) * look.sun_right.w;
+    let height = dot(to, look.sun) * look.sun_right.w * 0.5 + 0.5;
+    let spot = (at * 0.5 + 0.5) * f32(textureDimensions(shade).x) - 0.5;
+    // Four by four, those at the edge less, so nothing jumps.
+    let c = floor(spot);
+    let f = spot - c;
+    var sum = 0.;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let w = clamp(vec2(2.) - abs(vec2(f32(x), f32(y)) - 1. - f), vec2(0.), vec2(1.));
+            sum += w.x * w.y * f32(textureLoad(shade, vec2<i32>(c) + vec2(x, y) - 1, 0) <= height);
+        }
+    }
+    return sum / 9.;
+}
+// Where in the picture a place is, seen from the eye, in metres. The depth is 1 where the
+// picture begins and 0 far away.
+fn on_picture(to: vec3<f32>) -> vec4<f32> {
+    let ahead = dot(to, look.forward.xyz);
+    let x = dot(to, look.right.xyz) / look.right.w;
+    let y = dot(to, look.up.xyz) / look.position.w;
+    return vec4(x, y, look.forward.w * 1e-3, ahead);
 }
 @vertex
-fn wet_vertex(@builtin(vertex_index) i: u32) -> Whole {
-    let p = vec2(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1.);
-    return Whole(vec4(p, 0., 1.), p);
+fn wet_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Skin {
+    let c = corner_of(pieces[n], i);
+    let to = look.origin + c.p * look.cell - look.position.xyz;
+    return Skin(on_picture(to), c.p, slope_of(c.id));
 }
-struct Hit {
-    // In cells from the corner of the space.
-    p: vec3<f32>,
-    // How far the ray went, or below 0 where it met nothing.
-    far: f32,
-}
-fn way_of(spot: vec2<f32>) -> vec3<f32> {
-    let slope = look.right.xyz * spot.x * look.right.w + look.up.xyz * spot.y * look.position.w;
-    return normalize(look.forward.xyz + slope);
-}
-fn hit(eye: vec3<f32>, way: vec3<f32>) -> Hit {
-    let safe = select(way, vec3(1e-6), abs(way) < vec3(1e-6));
-    let a = -eye / safe;
-    let b = (512. - eye) / safe;
-    let near = min(a, b);
-    let high = max(a, b);
-    let end = min(high.x, min(high.y, high.z));
-    var far = max(max(near.x, max(near.y, near.z)), 0.);
-    var last = far;
-    for (var i = 0u; i < 400u && far < end; i++) {
-        let p = eye + way * far;
-        // Over 64 cells at once where there is nothing, or over a block.
-        let b_ = clamp(vec3<i32>(floor(p / 8.)), vec3(0), vec3(63));
-        let t = b_ >> vec3(3u);
-        var side = 0.;
-        if !is_shown(262144 + t.x + 8 * (t.y + 8 * t.z)) {
-            side = 64.;
-        } else if !is_shown(b_.x + 64 * (b_.y + 64 * b_.z)) {
-            side = 8.;
-        } else {
-            // Within a block, over 4 cells or over 2, for one more look.
-            let k = vec3<u32>(clamp(p - vec3<f32>(b_ * 8), vec3(0.), vec3(7.)));
-            let far_ = k >> vec3(2u);
-            let near_ = (k >> vec3(1u)) & vec3(1u);
-            let eighth = far_.x + far_.y * 2u + far_.z * 4u;
-            let id = u32(map[u32(b_.x + 64 * (b_.y + 64 * b_.z))]) - 1u;
-            let some = (parts[id * 2u + (eighth >> 2u)] >> ((eighth & 3u) * 8u)) & 255u;
-            if some == 0u {
-                side = 4.;
-            } else if ((some >> (near_.x + near_.y * 2u + near_.z * 4u)) & 1u) == 0u {
-                side = 2.;
-            }
-        }
-        if side > 0. {
-            let wall = (floor(p / side) + select(vec3(0.), vec3(1.), safe > vec3(0.))) * side;
-            let out = (wall - eye) / safe;
-            last = far;
-            far = max(min(out.x, min(out.y, out.z)), far) + 0.01;
-            continue;
-        }
-        // One look instead of eight where the middle of this cell is too far for any surface.
-        let rough = roughly(p);
-        if rough > 0.9 {
-            last = far;
-            far += 0.5;
-            continue;
-        }
-        let f = away(p);
-        if f < 0. {
-            // It lies between here and the step before, about where a straight line between
-            // both would be 0.
-            var inside = far;
-            var outside = max(last, far - 1.5);
-            var low = f;
-            var high = max(away(eye + way * outside), 0.);
-            for (var k = 0u; k < 2u; k++) {
-                let middle = mix(inside, outside, clamp(low / (low - high), 0.05, 0.95));
-                let v = away(eye + way * middle);
-                if v < 0. {
-                    inside = middle;
-                    low = v;
-                } else {
-                    outside = middle;
-                    high = v;
-                }
-            }
-            inside = mix(inside, outside, low / (low - high));
-            return Hit(eye + way * inside, inside);
-        }
-        last = far;
-        far += clamp(f * 0.8, 0.3, 1.2);
-    }
-    return Hit(eye, -1.);
+// The same, seen by the sun. Nearer to it is larger.
+@vertex
+fn shade_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> @builtin(position) vec4<f32> {
+    let to = look.origin + corner_of(pieces[n], i).p * look.cell - look.sun_middle.xyz;
+    let at = vec3(dot(to, look.sun_right.xyz), dot(to, look.sun_up.xyz), dot(to, look.sun)) * look.sun_right.w;
+    return vec4(at.xy, at.z * 0.5 + 0.5, 1.);
 }
 fn eye_at() -> vec3<f32> {
     return (look.position.xyz - look.origin) / look.cell;
@@ -248,51 +217,30 @@ fn stage_behind(p: vec3<f32>, inwards: vec3<f32>, long: f32) -> vec3<f32> {
     let color = select(pow((shown_ + 0.055) / 1.055, vec3(2.4)), shown_ / 12.92, shown_ <= vec3(0.04045));
     return -log(1. - min(color, vec3(0.98)));
 }
-// How much of the sun the liquid keeps from the floor that a ray meets.
-fn floor_shadow(eye: vec3<f32>, way: vec3<f32>) -> f32 {
-    let far = (-look.origin.y / look.cell - eye.y) / way.y;
-    if eye.y * look.cell + look.origin.y <= 0. || way.y >= -1e-4 || look.sun.y <= 0.02 {
-        return 0.;
-    }
-    let found = hit(eye + way * far + look.sun * 0.5, look.sun);
-    if found.far < 0. {
-        return 0.;
-    }
-    // Clear liquid lets most of it through.
-    let most = select(0.3, 0.6, look.kind == 1u);
-    // What is high above the floor gives a paler shadow, as the sky lights it from all sides.
-    return most * (1. - exp(-through(found.p, look.sun) * 0.9)) / (1. + found.far * 0.01);
-}
-
 @fragment
-fn wet_fragment(in: Whole) -> @location(0) vec4<f32> {
-    let way = way_of(in.spot);
-    let found = hit(eye_at(), way);
-    if found.far < 0. {
-        return vec4(0., 0., 0., floor_shadow(eye_at(), way));
-    }
-    let p = found.p;
-    let n = upright(p);
+fn wet_fragment(in: Skin) -> @location(0) vec4<f32> {
+    let p = in.p;
+    let way = normalize(p - eye_at());
+    let n = normalize(in.n);
     let slope = clamp(-dot(n, way), 0., 1.);
     let mirrored = 0.02 + 0.98 * pow(1. - slope, 5.);
     let back = reflect(way, n);
-    let out = p + n * 1.2;
     let sunny = dot(n, look.sun);
     var shadow = 0.;
     if sunny > 0. {
-        shadow = exp(-through(out, look.sun) * 0.9);
+        shadow = sun_at(look.origin + p * look.cell, n);
     }
     // What the surface sends back like a mirror, with the sun as a bright spot.
     let half_way = normalize(look.sun - way);
     let spark = pow(max(dot(n, half_way), 0.), 350.) * 60. * shadow;
     // Where there is more liquid in that direction, it is not the sky that is seen.
-    let is_free = smoothstep(-0.5, 0.8, away(p + back * 2.5));
+    let is_free = smoothstep(-0.5, 0.8, roughly(p + back * 2.5));
     let mirror = sky(back) * is_free;
     var light = mirror * mirrored + look.sun_color.rgb * spark * (0.04 + mirrored);
 
     if look.kind == 1u {
         // How much sky a place sees, from how free the space above it is.
-        let free = clamp(0.35 + 0.65 * away(p + n * 2.) / FAR, 0.15, 1.);
+        let free = clamp(0.35 + 0.65 * roughly(p + n * 2.) / FAR, 0.15, 1.);
         // Paint lets a little light through, so its shadows are soft.
         let lit = look.sun_color.rgb * max(sunny * 0.85 + 0.15, 0.) * shadow
             + look.sky_color.rgb * (1.6 + n.y * 0.8) * free;
@@ -315,12 +263,8 @@ fn wet_fragment(in: Whole) -> @location(0) vec4<f32> {
 }
 // Where it hides what is behind it, as smoke tells it.
 @fragment
-fn wet_hidden(in: Whole) -> @location(0) vec4<f32> {
-    let found = hit(eye_at(), way_of(in.spot));
-    if found.far < 0. {
-        discard;
-    }
-    let near = 1. / (found.far * look.cell);
+fn wet_hidden(in: Skin) -> @location(0) vec4<f32> {
+    let near = 1. / (distance(in.p, eye_at()) * look.cell);
     if look.kind == 1u {
         return vec4(near, near, near, 1.);
     }
@@ -344,7 +288,7 @@ fn ball_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
     let p = vec3(bitcast<f32>(drops[at]), bitcast<f32>(drops[at + 1u]), bitcast<f32>(drops[at + 2u]));
     let to = look.origin + p * look.cell - look.position.xyz;
     let far = dot(to, look.forward.xyz);
-    let nowhere = Ball(vec4(0., 0., 2., 1.), vec2(0.), vec3(0.), 0.);
+    let nowhere = Ball(vec4(0., 0., -1., 1.), vec2(0.), vec3(0.), 0.);
     if p.x < 0. || far < look.forward.w * 1e-3 {
         return nowhere;
     }
@@ -360,7 +304,8 @@ fn ball_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
         color = paints[u32(clamp(unpack2x16float(drops[at + 4u]).y, 0., 1.) * 63. + 0.5)].rgb;
     }
     let share = real / radius;
-    return Ball(vec4((middle + spot * radius) * size, 0., 1.), spot, color, share * share);
+    let depth = look.forward.w * 1e-3 / far;
+    return Ball(vec4((middle + spot * radius) * size, depth, 1.), spot, color, share * share);
 }
 @fragment
 fn ball_fragment(in: Ball) -> @location(0) vec4<f32> {

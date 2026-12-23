@@ -31,21 +31,46 @@ fn liquid(eye: Eye, lines: &[Line], is_painted: bool, light: Light) -> Vec<[u8; 
     let mut map = vec![0; 64 * 64 * 64];
     let place = 32 + 64 * (32 + 64 * 32);
     map[place] = 1;
-    let mut shown = vec![0_u32; (64 * 64 * 64 + 512) / 32];
-    for bit in [place, 64 * 64 * 64 + 4 + 8 * (4 + 8 * 4)] {
-        shown[bit / 32] |= 1 << (bit % 32);
+    let far = |c: Vec3| (c - 3.5).length() - 3.;
+    let cell = |i: u32| Vec3::from([i % 8, i / 8 % 8, i / 64].map(|v| v as f32));
+    let skin = (0..512).map(|i| half(far(cell(i)).min(1.5)));
+    // Corners in the middle between cells, which is near enough, and pieces between them.
+    let mut slopes = Vec::new();
+    let mut pieces = Vec::new();
+    for i in 0..512 {
+        let c = cell(i);
+        let n = c - 3.;
+        let n = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-6);
+        let flat = if n.z >= 0. {
+            [n.x, n.y]
+        } else {
+            [
+                (1. - n.y.abs()) * n.x.signum(),
+                (1. - n.x.abs()) * n.y.signum(),
+            ]
+        };
+        let [x, y] = flat.map(|v| u32::from((v * 32767.) as i16 as u16));
+        slopes.push(x | (y << 16));
+        for k in 0..3 {
+            let mut next = c;
+            next[k as usize] += 1.;
+            let (a, b) = (far(c) < 0., far(next) < 0.);
+            if next[k as usize] < 8. && a != b {
+                pieces.push(i | (k << 24) | (u32::from(!a) << 26));
+            }
+        }
     }
-    let skin = (0..512).map(|i| {
-        let c = [i % 8, i / 8 % 8, i / 64].map(|v| v as f32 - 3.5);
-        half((Vec3::from(c).length() - 3.).min(1.5))
-    });
+    let call = [4, pieces.len() as u32, 0, 0, 0];
     let red = is_painted.then(|| gpu.upload("paint", &[0xff00_00ff; 512], none));
     let surface = Surface {
         map: gpu.upload("map", &map, none),
         places: gpu.upload("places", &[place as u32], none),
         skin: gpu.upload("skin", &skin.collect::<Vec<_>>(), none),
-        shown: gpu.upload("shown", &shown, none),
-        parts: gpu.upload("parts", &[u32::MAX; 2], none),
+        corners: gpu.upload("corners", &[512 | (512 << 10) | (512 << 20); 512], none),
+        slopes: gpu.upload("slopes", &slopes, none),
+        pieces: gpu.upload("pieces", &pieces, none),
+        call: gpu.upload("call", &call, wgpu::BufferUsages::INDIRECT),
+        solids: (gpu.buffer("solids", 64, none), 0),
         spray: gpu.buffer("spray", 5, none),
         count: gpu.buffer("count", 11, wgpu::BufferUsages::INDIRECT),
         paints: gpu.buffer("paints", 256, wgpu::BufferUsages::UNIFORM),

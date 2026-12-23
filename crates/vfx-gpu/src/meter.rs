@@ -200,6 +200,17 @@ impl Gpu {
         name: &'static str,
         views: [(&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>); N],
     ) -> wgpu::RenderPass<'e> {
+        self.draw_deep(encoder, name, views, None)
+    }
+    /// The same with a picture of depth, which is 0 far away. It is cleared before, and only
+    /// kept if that is said.
+    pub fn draw_deep<'e, const N: usize>(
+        &self,
+        encoder: &'e mut wgpu::CommandEncoder,
+        name: &'static str,
+        views: [(&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>); N],
+        depth: Option<(&wgpu::TextureView, wgpu::StoreOp)>,
+    ) -> wgpu::RenderPass<'e> {
         let place = self.meter.place(name);
         let views = views.map(|(view, load)| {
             Some(wgpu::RenderPassColorAttachment {
@@ -215,6 +226,16 @@ impl Gpu {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(name),
             color_attachments: &views,
+            depth_stencil_attachment: depth.map(|(view, store)| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.),
+                        store,
+                    }),
+                    stencil_ops: None,
+                }
+            }),
             timestamp_writes: place
                 .as_ref()
                 .map(|(set, at)| wgpu::RenderPassTimestampWrites {

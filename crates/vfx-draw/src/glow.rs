@@ -2,7 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
 
 use crate::fog::{Fog, Light};
-use crate::wet::Wet;
+use crate::wet::{DEPTH, Wet};
 use crate::{Eye, Stage, Target};
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -80,6 +80,8 @@ struct Pictures {
     hidden: wgpu::TextureView,
     /// The stage alone. Only made once there is clear liquid.
     behind: Option<wgpu::TextureView>,
+    /// How near liquid is. Only made once there is some.
+    depth: Option<wgpu::TextureView>,
     /// One pixel, which is never drawn on.
     nothing: wgpu::TextureView,
 }
@@ -227,6 +229,7 @@ impl Glow {
             fog: (fog, fog_data),
             hidden: picture(1),
             behind: None,
+            depth: None,
             nothing: picture(31),
         }
     }
@@ -257,6 +260,12 @@ impl Glow {
         let size = target.size.map(|v| v.max(1));
         if self.pictures.as_ref().is_none_or(|p| p.size != size) {
             self.pictures = Some(self.pictures(size));
+        }
+        if !surfaces.is_empty() && self.pictures.as_ref().is_some_and(|p| p.depth.is_none()) {
+            let picture = self.picture(size, 0, DEPTH);
+            if let Some(p) = &mut self.pictures {
+                p.depth = Some(picture);
+            }
         }
         // Clear liquid shows it bent, and a picture cannot be read while it is drawn on.
         let stage = stage.filter(|_| surfaces.iter().any(|s| s.paint.is_none()));
@@ -292,6 +301,7 @@ impl Glow {
             let behind = stage.and(pictures.behind.as_ref());
             let behind = (behind.unwrap_or(&pictures.nothing), &self.sampler);
             wet = liquid.prepare(&self.gpu, size, eye, (surfaces, lights), Some(behind));
+            liquid.shine(&self.gpu, encoder, &wet);
             if !is_dark {
                 let half = size.map(|v| (v / 2).max(1));
                 let groups = liquid.prepare(&self.gpu, half, eye, (surfaces, lights), None);
@@ -402,7 +412,11 @@ impl Glow {
             let mut load = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
             if let Some(liquid) = self.wet.as_ref().filter(|_| !wet.is_empty()) {
                 let views = [(&pictures.views[0], load)];
-                let mut pass = self.gpu.draw(encoder, "liquid: draw", views);
+                let mut pass = {
+                    let depth = pictures.depth.as_ref();
+                    let depth = depth.map(|d| (d, wgpu::StoreOp::Discard));
+                    self.gpu.draw_deep(encoder, "liquid: draw", views, depth)
+                };
                 liquid.draw(&mut pass, &wet, false);
                 load = wgpu::LoadOp::Load;
             }

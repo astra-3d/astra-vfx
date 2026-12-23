@@ -10,8 +10,14 @@
 @group(0) @binding(5) var<storage, read_write> skin: array<u32>;
 @group(0) @binding(6) var<storage, read_write> paint: array<u32>;
 @group(0) @binding(7) var<storage, read> skin_old: array<u32>;
-// One bit for each block that has some surface, then one for every 8 x 8 x 8 blocks.
-@group(0) @binding(8) var<storage, read_write> shown: array<atomic<u32>>;
+// The pieces of the surface, a word for each: the cell and the axis that it goes across, and
+// whether it faces the lower side.
+@group(0) @binding(8) var<storage, read_write> pieces: array<u32>;
+// What an indirect call needs to draw them, then how many were wanted.
+@group(0) @binding(10) var<storage, read_write> call: array<atomic<u32>>;
+// Which way the surface faces at each corner, as two of three parts and the sign of the third.
+@group(0) @binding(11) var<storage, read_write> slopes: array<u32>;
+override PIECES: u32;
 
 const REACH = 1.6;
 const DROP = 0.75;
@@ -19,9 +25,6 @@ const DROP = 0.75;
 const FAR = 1.5;
 
 @group(0) @binding(9) var<storage, read> near_: array<u32>;
-// For each part of a block whether some surface can be in it.
-@group(0) @binding(10) var<storage, read_write> parts: array<atomic<u32>>;
-
 // Whether drops are near a cell. If not, there is nothing to do for it.
 fn is_near(at: u32) -> bool {
     let part = part_of(vec3<u32>(cell_of(at)));
@@ -82,43 +85,63 @@ fn skin_of(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
     skin[at] = pack2x16float(vec2(far, clamp(many / 60., 0., 1.)));
     paint[at] = pack4x8unorm(vec4(color / max(many * 255., 1.), 1.));
 }
-fn show(n: u32) {
-    let bit = 1u << (n & 31u);
-    if (atomicLoad(&shown[n >> 5u]) & bit) == 0u {
-        atomicOr(&shown[n >> 5u], bit);
-    }
-}
+// The surface as pieces with four corners (after the surface nets of Gibson 1998). Between the
+// middles of eight cells lies one corner, where the surface is in the mean, and each line between
+// two middles that goes through the surface has a piece across it, between the four corners
+// around it. `skin` gets the corners here: how far along each axis, 10 bits each.
 @compute @workgroup_size(256)
-fn find(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
+fn net(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
-    if unpack2x16float(skin_old[at]).x >= 0. {
+    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    var v: array<f32, 8>;
+    var inside = 0u;
+    for (var n = 0u; n < 8u; n++) {
+        let other = next_to(at, c, vec3<i32>(vec3(n & 1u, (n >> 1u) & 1u, n >> 2u)));
+        v[n] = FAR;
+        if other != NONE {
+            v[n] = unpack2x16float(skin_old[other]).x;
+        }
+        inside += u32(v[n] < 0.);
+    }
+    if inside == 0u || inside == 8u {
         return;
     }
-    // Between the middles of cells the surface can only be next to a cell that is inside.
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
-    let low = max(c - 1, vec3(0)) >> vec3(1u);
-    let high = min(c + 1, vec3(SPAN - 1)) >> vec3(1u);
-    for (var z = low.z; z <= high.z; z++) {
-        for (var y = low.y; y <= high.y; y++) {
-            for (var x = low.x; x <= high.x; x++) {
-                let k = vec3(x, y, z);
-                let b = k >> vec3(2u);
-                let block = map[block_number(b)];
-                if block == 0u {
-                    continue;
-                }
-                let part = part_of(vec3<u32>(k & vec3(3)) * 2u);
-                let word = (block - 1u) * 2u + (part >> 5u);
-                let bit = 1u << (part & 31u);
-                if (atomicLoad(&parts[word]) & bit) == 0u {
-                    atomicOr(&parts[word], bit);
-                    show(block_number(b));
-                    let top = b >> vec3(3u);
-                    show(262144u + u32(top.x + 8 * (top.y + 8 * top.z)));
-                }
+    var sum = vec3(0.);
+    var all_ = 0.;
+    var slope = vec3(0.);
+    for (var n = 0u; n < 8u; n++) {
+        slope += v[n] * (vec3(f32(n & 1u), f32((n >> 1u) & 1u), f32(n >> 2u)) - 0.5);
+        for (var k = 0u; k < 3u; k++) {
+            let m = n | (1u << k);
+            if m != n && (v[n] < 0.) != (v[m] < 0.) {
+                var p = vec3(f32(n & 1u), f32((n >> 1u) & 1u), f32(n >> 2u));
+                p[k] = v[n] / (v[n] - v[m]);
+                sum += p;
+                all_ += 1.;
             }
         }
     }
+    // On the skin of an octahedron, laid out flat.
+    slope /= max(abs(slope.x) + abs(slope.y) + abs(slope.z), 1e-6);
+    let turned = (1. - abs(slope.yx)) * select(vec2(-1.), vec2(1.), slope.xy >= vec2(0.));
+    slopes[at] = pack2x16snorm(select(turned, slope.xy, slope.z >= 0.));
+    let p = vec3<u32>(sum / all_ * 1023. + 0.5);
+    skin[at] = p.x | (p.y << 10u) | (p.z << 20u);
+    for (var k = 0u; k < 3u; k++) {
+        if (v[0] < 0.) != (v[1u << k] < 0.) {
+            let slot = atomicAdd(&call[1], 1u);
+            if slot < PIECES {
+                pieces[slot] = at | (k << 24u) | (u32(v[0] >= 0.) << 26u);
+            }
+        }
+    }
+}
+@compute @workgroup_size(1)
+fn net_done() {
+    let all_ = atomicLoad(&call[1]);
+    atomicStore(&call[0], 4u);
+    atomicStore(&call[1], min(all_, PIECES));
+    atomicStore(&call[4], all_);
 }
 @compute @workgroup_size(256)
 fn smooth_(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {

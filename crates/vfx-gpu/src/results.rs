@@ -78,12 +78,18 @@ pub struct Surface {
     /// A word for each cell, of which the lower half is a float: how far the middle of the cell
     /// is from the surface, in cells, below 0 inside. No more than about one cell is known.
     pub skin: wgpu::Buffer,
-    /// A bit for each block of the space that has some surface, and after them one for every
-    /// 8 x 8 x 8 blocks.
-    pub shown: wgpu::Buffer,
-    /// Two words for each block that is there, with a bit for each part of 2 x 2 x 2 cells that
-    /// can have some surface. A byte has the eight parts of each eighth of the block.
-    pub parts: wgpu::Buffer,
+    /// Where in the space between the middles of a cell and the next ones a corner of the
+    /// surface is: 10 bits along each axis. Only for cells that have one.
+    pub corners: wgpu::Buffer,
+    /// Which way the surface faces there: a place on an octahedron laid out flat, as two
+    /// numbers of 16 bits.
+    pub slopes: wgpu::Buffer,
+    /// Pieces with four corners. A word has the cell in 24 bits, two for the axis that the piece
+    /// goes across, and one that is set where it faces the lower side. Its corners are that of the
+    /// cell and those one before it along the other axes.
+    pub pieces: wgpu::Buffer,
+    /// What an indirect call needs to draw all pieces with four corners each.
+    pub call: wgpu::Buffer,
     /// Drops, of which some fly on their own. Five words each: the place in cells from the
     /// corner of the space, and four floats of 16 bits: the speed and the place in `paints`.
     pub spray: wgpu::Buffer,
@@ -92,6 +98,8 @@ pub struct Surface {
     pub count: wgpu::Buffer,
     /// 64 colours for the spray, as linear light.
     pub paints: wgpu::Buffer,
+    /// The shapes that it flows around, as the shaders of the plan have them, and how many.
+    pub solids: (wgpu::Buffer, u32),
     /// A word for each cell with its paint, a byte each for the roots of red, green and blue.
     /// None for clear water.
     pub paint: Option<wgpu::Buffer>,
