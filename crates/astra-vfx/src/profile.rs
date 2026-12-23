@@ -16,7 +16,7 @@ use vfx_model::Effect;
 use vfx_plan::{Plan, STEP};
 
 /// Other programs and a card that slows down when it is idle only ever add time. So every step
-/// is done this often, and the shortest time of each pass counts.
+/// is done this often, and the fastest turn counts.
 const AGAIN: u32 = 3;
 /// How many steps of an effect without an end are measured, and the most of any.
 const ENDLESS: u32 = 240;
@@ -95,16 +95,30 @@ fn sort(work: Vec<Work>, steps: u32, into: &mut Times) {
         }
     }
 }
-/// Keeps the shorter time of every step.
-fn keep_least(best: &mut Times, times: Times) {
-    for (key, times) in times {
-        match best.entry(key) {
-            std::collections::btree_map::Entry::Vacant(e) => {
-                e.insert(times);
-            }
-            std::collections::btree_map::Entry::Occupied(mut e) => {
-                for (a, b) in e.get_mut().iter_mut().zip(times) {
-                    *a = a.min(b);
+/// Steps whose times are only taken together from one turn. The card works on several at once,
+/// so what counts for one of them can be missing in the next.
+const TOGETHER: usize = 8;
+/// Keeps every few steps as they were in the turn that was fastest there, with all parts from
+/// the same turn. The shortest times of each part, from different turns, would add up to less
+/// than any turn took.
+fn keep_fastest(best: &mut Times, times: Times, steps: u32) {
+    if best.is_empty() {
+        *best = times;
+        return;
+    }
+    let (old, new) = (sums(best, steps), sums(&times, steps));
+    for key in times.keys() {
+        let empty = || vec![0.; steps as usize];
+        best.entry(*key).or_insert_with(empty);
+    }
+    for from in (0..steps as usize).step_by(TOGETHER) {
+        let range = from..(from + TOGETHER).min(steps as usize);
+        let sum = |all: &[f64]| all[range.clone()].iter().sum::<f64>();
+        if sum(&new) < sum(&old) {
+            for (key, row) in best.iter_mut() {
+                match times.get(key) {
+                    Some(times) => row[range.clone()].copy_from_slice(&times[range.clone()]),
+                    None => row[range.clone()].fill(0.),
                 }
             }
         }
@@ -220,8 +234,8 @@ pub fn measure(effect: &Effect, size: [u32; 2], done: &AtomicU32) -> Result<Prof
             }
         }
         wall = wall.min(begin.elapsed().as_secs_f64() * 1e3 / f64::from(steps));
-        keep_least(&mut card, card_);
-        keep_least(&mut processor, processor_);
+        keep_fastest(&mut card, card_, steps);
+        keep_fastest(&mut processor, processor_, steps);
     }
     let each = sums(&card, steps);
     let busy = sums(&processor, steps);
@@ -303,7 +317,7 @@ impl Profile {
         writeln!(out, "{}, {w} x {h}, {} steps", self.adapter, self.steps)?;
         writeln!(
             out,
-            "Every step was done {AGAIN} times; the shortest time of each part counts."
+            "Everything was played {AGAIN} times; every few steps count as in the fastest turn."
         )?;
         if self.is_timed {
             let (mean, worst, at) = self.total();
@@ -416,5 +430,19 @@ mod tests {
         assert!(text.contains("Fire: move") || !p.is_timed, "{text}");
         // Setting the count beyond its end stops it.
         assert!(measure(&effect, [64, 64], &AtomicU32::new(101)).is_err());
+    }
+
+    /// Never less than one of the turns took.
+    #[test]
+    fn the_fastest_turn_counts_as_a_whole() {
+        let turn = |a: f64, b: f64| -> Times {
+            [((None, "a"), vec![a; 16]), ((None, "b"), vec![b; 16])].into()
+        };
+        let mut best = Times::new();
+        keep_fastest(&mut best, turn(1., 9.), 16);
+        keep_fastest(&mut best, turn(8., 1.), 16);
+        assert_eq!(best, turn(8., 1.));
+        keep_fastest(&mut best, turn(1., 9.), 16);
+        assert_eq!(best, turn(8., 1.));
     }
 }

@@ -54,9 +54,10 @@
 | 2026-12-23 | Particles and lines leave marks in cells, of which the largest counts, and cells soak them up. | Many can touch one cell at once. A largest whole number does not depend on the order, so results repeat. |
 | 2026-12-23 | Where smoke comes from sparks or lightning, these wait for it. | Every step of the smoke needs them as they were in that step. |
 | 2026-12-23 | Each particle has a weight, asked for by its number and never stored. It decides size, hold of the air and life together, and bursts fly in uneven jets. | With one speed for all, sparks made a perfect dome, which looked false. |
-| 2026-12-23 | The profiler plays the effect three times and keeps the shortest time of each part of each step. | Other programs and a card that rests only ever add time. |
+| 2026-12-23 | The profiler plays the effect three times, and every eight steps count as in the turn that was fastest there, with all parts from that turn. | Other programs and a card that rests only ever add time. The shortest time of each part on its own adds up to less than any turn took. |
 | 2026-12-23 | A pass counts for what it adds to the end of all before it. | Passes overlap, so from beginning to end they also contain waiting: the halo seemed to take 138 ms. Now the sum is a little below the time that really went by. |
 | 2026-12-23 | Smoke is drawn at half the size, with a start of its own for each pixel. | It is soft, so it hardly shows, and there are a quarter of the pixels. |
 | 2026-12-23 | All particles write their place into the same row of a ring at the same moment, for trails that bend. | Nothing is shifted, and one number tells the newest row for all of them. |
 | 2026-12-23 | Eight numbers in a row are a family. Where the first is to burst, the others fly unseen in the same place, by the same chances, until then. | Bursting needs no new memory, no counting on the card and no message to the processor, and the same moment always looks the same. |
 | 2026-12-23 | Where wind takes particles along, they and the gas are computed step by step together, also after a jump in time. | Every step needs the flow as it was then. |
+| 2026-12-23 | Two free cells around smoke, not three. | 7 % fewer cells. One would save 3 % more and leave the air no room to give way. |

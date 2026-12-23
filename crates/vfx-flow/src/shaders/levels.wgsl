@@ -90,23 +90,37 @@ fn around(c: vec3<i32>, at: u32, faces: u32) -> f32 {
 }
 struct Cell {
     is_there: bool,
+    // Where it lies. Its number says so already, so the map need not be asked.
+    at: u32,
+    // Last, as Metal would pack it together with a number behind it.
     c: vec3<i32>,
 }
+// One of the eight cells within a coarser one. If both levels have blocks, it is in the same
+// block, and the map need not be asked.
+fn within(cell: Cell, part: vec3<i32>) -> u32 {
+    let c = cell.c * 2 + part;
+    if WHOLE || COARSE_WHOLE {
+        return spot(c);
+    }
+    let block = (cell.at - COARSE_BASE) / u32(COARSE_SIDE * COARSE_SIDE * COARSE_SIDE);
+    let k = c & vec3(SIDE - 1);
+    return BASE + block * u32(SIDE * SIDE * SIDE) + u32(k.x + SIDE * (k.y + SIDE * k.z));
+}
 // The cell with number n of a level, where all blocks follow each other.
-fn numbered(n: u32, side: i32, whole: bool) -> Cell {
+fn numbered(n: u32, side: i32, base: u32, whole: bool) -> Cell {
     let cells = u32(side * side * side);
     let k = i32(n % cells);
     let c = vec3(k % side, k / side % side, k / (side * side));
     if whole {
-        return Cell(n < cells, c);
+        return Cell(n < cells, base + n, c);
     }
     let block = n / cells;
     // The last group reaches beyond the blocks that are there. What lies there is from other
     // steps, and may name a block that has another place now.
     if block >= BLOCKS || map[places[block]] != block + 1u {
-        return Cell(false, c);
+        return Cell(false, NONE, c);
     }
-    return Cell(true, block_at(places[block]) * side + c);
+    return Cell(true, base + n, block_at(places[block]) * side + c);
 }
 
 @compute @workgroup_size(256)
@@ -118,7 +132,7 @@ fn relax(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
         let odd = (row + row / SIDE + COLOR) & 1;
         n = n * 2u + u32(odd);
     }
-    let cell = numbered(n, SIDE, WHOLE);
+    let cell = numbered(n, SIDE, BASE, WHOLE);
     if !cell.is_there {
         return;
     }
@@ -126,10 +140,7 @@ fn relax(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
     if SIDE == 1 && ((c.x + c.y + c.z + COLOR) & 1) == 1 {
         return;
     }
-    let at = spot(c);
-    if at == NONE {
-        return;
-    }
+    let at = cell.at;
     let faces = open[at];
     let whole = all_open(faces);
     if whole > 0. {
@@ -140,18 +151,16 @@ fn relax(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
 // What is still wrong goes to the next coarser level. For each of its cells.
 @compute @workgroup_size(256)
 fn go_down(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let cell = numbered(group.x * 256u + i, COARSE_SIDE, COARSE_WHOLE);
+    let cell = numbered(group.x * 256u + i, COARSE_SIDE, COARSE_BASE, COARSE_WHOLE);
     if !cell.is_there {
         return;
     }
-    let to = coarse_spot(cell.c);
-    if to == NONE {
-        return;
-    }
+    let to = cell.at;
     var sum = 0.;
     for (var k = 0u; k < 8u; k++) {
-        let c = cell.c * 2 + vec3<i32>(vec3(k & 1u, (k >> 1u) & 1u, k >> 2u));
-        let at = spot(c);
+        let part = vec3<i32>(vec3(k & 1u, (k >> 1u) & 1u, k >> 2u));
+        let c = cell.c * 2 + part;
+        let at = within(cell, part);
         if at != NONE {
             let faces = open[at];
             let whole = all_open(faces);
@@ -167,12 +176,12 @@ fn go_down(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
 // And the answer from there is added here.
 @compute @workgroup_size(256)
 fn go_up(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let cell = numbered(group.x * 256u + i, SIDE, WHOLE);
+    let cell = numbered(group.x * 256u + i, SIDE, BASE, WHOLE);
     if !cell.is_there {
         return;
     }
-    let at = spot(cell.c);
-    if at == NONE || open[at] == 0u {
+    let at = cell.at;
+    if open[at] == 0u {
         return;
     }
     let mine = cell.c >> vec3(1u);
@@ -199,20 +208,17 @@ fn go_up(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
 // How open the faces of the next coarser level are.
 @compute @workgroup_size(256)
 fn widen(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let cell = numbered(group.x * 256u + i, COARSE_SIDE, COARSE_WHOLE);
+    let cell = numbered(group.x * 256u + i, COARSE_SIDE, COARSE_BASE, COARSE_WHOLE);
     if !cell.is_there {
         return;
     }
-    let to = coarse_spot(cell.c);
-    if to == NONE {
-        return;
-    }
+    let to = cell.at;
     // In eighths. The last one is for faces to the outside that lie within the cell.
     var parts: array<f32, 7>;
     for (var k = 0u; k < 8u; k++) {
         let part = vec3<i32>(vec3(k & 1u, (k >> 1u) & 1u, k >> 2u));
         let c = cell.c * 2 + part;
-        let at = spot(c);
+        let at = within(cell, part);
         if at == NONE || open[at] == 0u {
             continue;
         }

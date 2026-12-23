@@ -68,14 +68,18 @@ Fire in cells of 5, 3 and 2 cm, one step: `cargo run --release -p vfx-flow --exa
 
 After its one round of pressure, the usual difference between what flows into a cell and out of it was 0.1 % of the highest speed.
 
-Whole frames of the examples, 1600 × 1300 pixels, only the gas: `astra-vfx --example NAME --profile`, which came after this table. The best of several runs, as another program used the graphics card now and then. Before, *Fireball* took 35 ms at its largest, with 2.3 million cells, and the player made that worse by doing up to three steps for a late frame.
+Whole frames of the examples with everything in them, 1600 × 1300 pixels, a step and its picture on the graphics card: `astra-vfx --example NAME --profile`. Runs differ by up to a fifth, as another program uses the card now and then.
 
-| | Cells | A step | Drawing |
-|---|---|---|---|
-| *Fireball*, 1 s | 121,000 | 1.5 ms | 2.5 ms |
-| *Fireball*, 2 s | 428,000 | 4.0 ms | 3.5 ms |
-| *Fireball*, 3 s | 816,000 | 7.3 ms | 3.7 ms |
-| *Thunderstorm*, 3 s, without its lightning and trails | 546,000 | 5.5 ms | 2.7 ms |
+| | Cells | Graphics card |
+|---|---|---|
+| *Fireball*, 0.8 s | 119,000 | 4.4 ms |
+| *Fireball*, 1.7 s | 459,000 | 9.6 ms |
+| *Fireball*, 2.5 s | 971,000 | 14.0 ms |
+| *Fireball*, 3.2 s, its largest | 1,464,000 | 17.7 ms |
+| *Thunderstorm*, 2 s | 637,000 | 9.1 ms |
+| *Thunderstorm*, 4 s, its largest | 1,059,000 | 13.5 ms |
+
+**The end of *Fireball* is over the 16.7 ms that 60 frames a second allow**, in about 25 of its 195 steps. Most goes into drawing smoke (a third), the pressure (a quarter) and moving (a fifth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.5 ms.
 
 ## Checked
 
