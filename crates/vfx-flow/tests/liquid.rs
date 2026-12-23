@@ -193,3 +193,42 @@ fn tension_pulls_a_bar_into_a_ball() {
         "{rest} {pulled:?}"
     );
 }
+#[test]
+fn strong_tension_in_small_cells_keeps_it_together() {
+    // At rest, a ball may swing for a while, but must not gather speed until it bursts.
+    let (mut e, [liquid, source]) = pour(Vec3::ZERO, Vec3::splat(0.3));
+    let gravity = e.nodes().iter().find(|n| n.kind() == Kind::Push);
+    let gravity = gravity.unwrap().id();
+    e.remove(gravity);
+    set(&mut e, liquid, &[("tension", 1.), ("cell", 0.03)]);
+    let drops = play(&e, source, 300);
+    let middle = drops.iter().map(|d| d.place).sum::<Vec3>() / drops.len() as f32;
+    let flung = drops.iter().filter(|d| d.place.distance(middle) > 0.35);
+    let flung = flung.count();
+    println!("{flung} of {} left, middle at {middle}", drops.len());
+    assert!(flung * 100 < drops.len(), "{flung} of {}", drops.len());
+}
+#[test]
+fn tension_gathers_spray() {
+    // A few drops in much space, too few for cells.
+    let (mut e, [liquid, source]) = pour(Vec3::ZERO, Vec3::splat(0.3));
+    let gravity = e.nodes().iter().find(|n| n.kind() == Kind::Push);
+    let gravity = gravity.unwrap().id();
+    e.remove(gravity);
+    set(&mut e, source, &[("amount", 0.02)]);
+    // How far each is from the one nearest to it.
+    let mut apart = |tension| {
+        set(&mut e, liquid, &[("tension", tension)]);
+        let drops = play(&e, source, 90);
+        assert!((15..56).contains(&drops.len()), "{} drops", drops.len());
+        let nearest = drops.iter().enumerate().map(|(i, a)| {
+            let others = drops.iter().enumerate().filter(|(j, _)| *j != i);
+            let far = others.map(|(_, b)| a.place.distance(b.place));
+            far.fold(f32::MAX, f32::min)
+        });
+        nearest.sum::<f32>() / drops.len() as f32
+    };
+    let (alone, gathered) = (apart(0.), apart(1.));
+    println!("{alone} and {gathered} apart");
+    assert!(gathered < alone * 0.6, "{gathered} and {alone}");
+}

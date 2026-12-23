@@ -143,11 +143,31 @@ fn skin_at(c: vec3<i32>) -> f32 {
     }
     return unpack2x16float(skin[(id - 1u) * 512u + in_block(c)]).x;
 }
-// How much the surface bulges at a cell, from -1 to 1 for each cell. It is that of the last step,
-// so it is looked for where the liquid comes from. Only how it bends along itself counts, as
-// `skin` is no true distance deep inside.
+// The flow at a cell, with that of another where it is not known.
+fn flow_near(at: u32, c: vec3<i32>, d: vec3<i32>, v: vec3<f32>) -> vec3<f32> {
+    let other = next_to(at, c, d);
+    if other == NONE {
+        return v;
+    }
+    let f = unpacked(from_[other]);
+    return select(v, f.v, vec3(f.known & 3u, (f.known >> 2u) & 3u, (f.known >> 4u) & 3u) != vec3(0u));
+}
+// How much the surface bulges at a cell, from -1 to 1 for each cell. There is the surface of the
+// last step, so it is looked for where the liquid comes from. Then it is taken as it will be
+// after this step, by how the flow around bends it: pulling at where it was would push waves
+// further each time, and this calms them. Only how it bends along itself counts, as `skin` is no
+// true distance deep inside.
 fn bulge(at: u32, c: vec3<i32>) -> f32 {
-    let was = c - vec3<i32>(round(unpacked(from_[at]).v * step_.dt / step_.cell));
+    var is_beside = false;
+    for (var side = 0u; side < 6u && !is_beside; side++) {
+        is_beside = drops_in(next_to(at, c, axis_of(side >> 1u) * (i32(side & 1u) * 2 - 1))) == 0u;
+    }
+    if !is_beside {
+        return 0.;
+    }
+    let v = unpacked(from_[at]).v;
+    let scale = step_.dt / step_.cell;
+    let was = c - vec3<i32>(round(v * scale));
     let mid = skin_at(was);
     if abs(mid) > 1. {
         return 0.;
@@ -160,24 +180,56 @@ fn bulge(at: u32, c: vec3<i32>) -> f32 {
         slope[k] = (b - a) * 0.5;
         bend[k] = a + b - 2. * mid;
     }
+    let steep = length(slope);
+    if steep < 0.2 {
+        return 0.;
+    }
+    for (var k = 0u; k < 3u; k++) {
+        let d = axis_of(k);
+        bend[k] -= dot(flow_near(at, c, d, v) + flow_near(at, c, -d, v) - 2. * v, slope) * scale;
+    }
     // Across xy, xz and yz.
     var twist = vec3(0.);
     for (var k = 0u; k < 3u; k++) {
         let x = axis_of(k >> 1u);
         let y = axis_of(1u + ((k + 1u) >> 1u));
+        let turn = flow_near(at, c, x + y, v) + flow_near(at, c, -x - y, v)
+            - flow_near(at, c, x - y, v) - flow_near(at, c, y - x, v);
         twist[k] = (skin_at(was + x + y) + skin_at(was - x - y)
-            - skin_at(was + x - y) - skin_at(was - x + y)) * 0.25;
-    }
-    let steep = length(slope);
-    if steep < 0.2 {
-        return 0.;
+            - skin_at(was + x - y) - skin_at(was - x + y) - dot(turn, slope) * scale) * 0.25;
     }
     let n = slope / steep;
     let along = dot(n * n, bend) + 2. * (n.x * n.y * twist.x + n.x * n.z * twist.y + n.y * n.z * twist.z);
     return clamp((bend.x + bend.y + bend.z - along) / steep, -1., 1.);
 }
-fn tension_of(word: u32) -> f32 {
-    return f32(bitcast<i32>(word) >> 24u) / 127. * step_.pull;
+// The pressure of tension in a cell of air beside liquid. It is the mean of the liquid around, as
+// wrinkles as small as a cell would swing faster than steps can follow.
+fn tension_at(at: u32, c: vec3<i32>) -> f32 {
+    var is_beside = false;
+    for (var side = 0u; side < 6u && !is_beside; side++) {
+        let other = next_to(at, c, axis_of(side >> 1u) * (i32(side & 1u) * 2 - 1));
+        if other != NONE {
+            is_beside = open[other] != 0u;
+        }
+    }
+    if !is_beside {
+        return 0.;
+    }
+    var sum = 0.;
+    var all_ = 0.;
+    for (var n = 0; n < 27; n++) {
+        let other = next_to(at, c, vec3(n % 3, n / 3 % 3, n / 9) - 1);
+        if other == NONE {
+            continue;
+        }
+        let bent = bitcast<i32>(open[other]) >> 24u;
+        // Air has none, and those deep inside neither.
+        if bent != 0 {
+            sum += f32(bent);
+            all_ += 1.;
+        }
+    }
+    return sum / max(all_, 1.) / 127. * step_.pull;
 }
 // Which cells are liquid, and how open their faces are, as for gas. Where there is air, the
 // pressure is that of tension. The last 8 bits tell how much the surface bulges.
@@ -228,6 +280,9 @@ fn carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
         if id != 0u {
             p = pressure_old[(id - 1u) * 512u + (at & 511u)];
         }
+    } else if step_.pull > 0. && is_near(at) {
+        // The levels leave this as it is, and take it for what is outside.
+        p = tension_at(at, block_at(places[at >> 9u]) * 8 + cell_of(at));
     }
     pressure[at] = p;
 }
@@ -266,9 +321,6 @@ fn gather_sides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
             many += there * width;
             all_ += width;
             is_within &= there > 0.;
-            if there == 0. {
-                out -= tension_of(faces) * width;
-            }
         }
     }
     // Drops drift together over time. Where they are too many, they part again, and within the
@@ -294,22 +346,13 @@ fn press(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
         let other = next_to(at, c, -axis_of(k));
         var width = 0u;
         var is_wet = false;
-        var here = pressure[at];
-        var there = 0.;
-        if other != NONE {
-            there = pressure[other];
-        }
         if open[at] != 0u {
             width = (open[at] >> (k * 8u)) & 15u;
             is_wet = true;
-            if other == NONE || open[other] == 0u {
-                there = tension_of(open[at]);
-            }
         } else if other != NONE {
             if open[other] != 0u {
                 width = (open[other] >> (k * 8u + 4u)) & 15u;
                 is_wet = true;
-                here = tension_of(open[other]);
             }
         }
         if !is_wet {
@@ -320,7 +363,11 @@ fn press(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
             f.v[k] = 0.;
             continue;
         }
-        f.v[k] -= here - there;
+        var there = 0.;
+        if other != NONE {
+            there = pressure[other];
+        }
+        f.v[k] -= pressure[at] - there;
     }
     flow[at] = packed(f);
 }

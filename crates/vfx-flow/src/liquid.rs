@@ -194,6 +194,8 @@ struct Pool {
     lists: [Buffer; 3],
     marks: Buffer,
     crowd: Buffer,
+    /// Where spray is, for its tension.
+    herds: Buffer,
     near: Buffer,
     pieces: Buffer,
     slopes: Buffer,
@@ -249,11 +251,13 @@ programs! {
     wipe: cells "wipe" [4 cells];
     collect: cells "collect" [0 head, 2 map, 4 cells, 5 drops, 6 count, 8 paints, 9 near];
     feed: cells "feed" [0 head, 2 map, 3 places, 4 cells, 5 drops, 7 count, 8 paints, 9 near, 13 bodies, 14 feeds];
+    herd: spray "herd" [0 head, 2 map, 4 drops, 8 count, 9 herds];
+    flock: spray "flock" [0 head, 2 map, 4 drops, 8 count, 9 herds];
     faces: faces "faces" [0 head, 2 map, 3 places, 4 cells, 5 before, 6 flow, 8 near, 13 bodies, 15 forces];
-    openings: faces "openings" [0 head, 1 map_old, 3 places, 4 cells, 7 flow, 12 open, 13 bodies, 14 skin];
-    carry: faces "carry" [1 map_old, 3 places, 9 pressure_old, 10 pressure, 12 open];
+    openings: faces "openings" [0 head, 1 map_old, 2 map, 3 places, 4 cells, 7 flow, 12 open, 13 bodies, 14 skin];
+    carry: faces "carry" [0 head, 1 map_old, 2 map, 3 places, 8 near, 9 pressure_old, 10 pressure, 12 open];
     gather_sides: faces "gather_sides" [0 head, 2 map, 3 places, 4 cells, 6 flow, 11 sides, 12 open];
-    press: faces "press" [0 head, 2 map, 3 places, 6 flow, 8 near, 10 pressure, 12 open];
+    press: faces "press" [2 map, 3 places, 6 flow, 8 near, 10 pressure, 12 open];
     extend: faces "extend" [2 map, 3 places, 6 flow, 8 near];
     extend_more: faces "extend 2" [2 map, 3 places, 6 flow, 8 near];
     move_: move_ "move_" [0 head, 2 map, 4 drops, 5 before, 6 flow, 8 count, 13 bodies, 15 forces];
@@ -280,6 +284,7 @@ struct Buffers<'a> {
     count: &'a Buffer,
     marks: &'a Buffer,
     crowd: &'a Buffer,
+    herds: &'a Buffer,
     near: &'a Buffer,
     pieces: &'a Buffer,
     slopes: &'a Buffer,
@@ -303,6 +308,7 @@ struct Shaders {
     faces: Shader,
     move_: Shader,
     skin: Shader,
+    spray: Shader,
     sizes: [(&'static str, f64); 2],
     pieces: f64,
 }
@@ -329,6 +335,10 @@ impl Shaders {
                 &[BODIES, FORCES, include_str!("shaders/liquid/move.wgsl")],
             ),
             skin: shader("skin", &[include_str!("shaders/liquid/skin.wgsl")]),
+            spray: shader(
+                "spray",
+                &[BODIES, include_str!("shaders/liquid/spray.wgsl")],
+            ),
             pieces: pieces(room).into(),
             sizes: [("BLOCKS", room.blocks.into()), ("DROPS", room.drops.into())],
         }
@@ -359,6 +369,9 @@ impl Shaders {
     }
     fn move_(&self, entry: &str) -> Kernel {
         self.move_.kernel(entry, &[])
+    }
+    fn spray(&self, entry: &str) -> Kernel {
+        self.spray.kernel(entry, &[])
     }
     fn skin(&self, entry: &str) -> Kernel {
         match entry {
@@ -399,6 +412,7 @@ impl Pool {
             lists: [(); 3].map(|()| gpu.buffer("lists of liquid", 64, none)),
             marks: gpu.buffer("marks", MAP, none),
             crowd: gpu.buffer("drops in blocks", MAP, none),
+            herds: gpu.buffer("where spray is", (1 << 16) * 7, none),
             near: gpu.buffer("where drops are near", room.blocks * 2, none),
             slopes: gpu.buffer("slopes of surface", cells, none),
             pieces: gpu.buffer("pieces of surface", pieces(room), none),
@@ -449,6 +463,7 @@ impl Pool {
                 count: &new.count,
                 marks: &self.marks,
                 crowd: &self.crowd,
+                herds: &self.herds,
                 near: &self.near,
                 pieces: &self.pieces,
                 slopes: &self.slopes,
@@ -553,6 +568,12 @@ impl Pool {
                 cells(pass, &k.feed, &d.feed);
                 k.count_fed.once(pass, &d.count_fed);
             }
+        }
+        if liquid.tension > 0. {
+            encoder.clear_buffer(&self.herds, 0, None);
+            let pass = &mut gpu.compute(encoder, "spray");
+            drops(pass, &k.herd, &d.herd);
+            drops(pass, &k.flock, &d.flock);
         }
         {
             let pass = &mut gpu.compute(encoder, "faces");
