@@ -10,6 +10,7 @@
 @group(0) @binding(13) var shade: texture_depth_2d;
 @group(0) @binding(9) var behind: texture_2d<f32>;
 @group(0) @binding(10) var smooth_: sampler;
+@group(0) @binding(14) var glow: texture_2d<f32>;
 
 const NONE = 0xffffffffu;
 // How far from the surface it is where nothing is known.
@@ -114,7 +115,8 @@ fn slope_of(id: u32) -> vec3<f32> {
 }
 // The share of the sun that comes to a place on the surface, in metres.
 fn sun_at(place: vec3<f32>, n: vec3<f32>) -> f32 {
-    let to = place + n * look.cell - look.sun_middle.xyz;
+    // Off the surface, and as far again to the sun, or thin sheets would shade themselves.
+    let to = place + (n + look.sun) * look.cell - look.sun_middle.xyz;
     let at = vec2(dot(to, look.sun_right.xyz), -dot(to, look.sun_up.xyz)) * look.sun_right.w;
     let height = dot(to, look.sun) * look.sun_right.w * 0.5 + 0.5;
     let spot = (at * 0.5 + 0.5) * f32(textureDimensions(shade).x) - 0.5;
@@ -215,13 +217,19 @@ fn stage_behind(p: vec3<f32>, inwards: vec3<f32>, long: f32) -> vec3<f32> {
     let uv = clamp(at * vec2(0.5, -0.5) + 0.5, vec2(0.), vec2(1.));
     let shown_ = textureSampleLevel(behind, smooth_, uv, 0.).rgb;
     let color = select(pow((shown_ + 0.055) / 1.055, vec3(2.4)), shown_ / 12.92, shown_ <= vec3(0.04045));
-    return -log(1. - min(color, vec3(0.98)));
+    // And the light that is there, with how much it covers.
+    let light = textureSampleLevel(glow, smooth_, uv, 0.);
+    return -log(1. - min(color, vec3(0.98))) * (1. - min(light.a, 1.)) + light.rgb;
 }
 @fragment
 fn wet_fragment(in: Skin) -> @location(0) vec4<f32> {
     let p = in.p;
     let way = normalize(p - eye_at());
-    let n = normalize(in.n);
+    // Where a sheet is thinner than a cell, both of its sides share corners, and at its rim they
+    // look away. There the way that the piece itself faces is nearer to the truth.
+    let across = cross(dpdx(p), dpdy(p));
+    let own = across * -sign(dot(across, way)) / max(length(across), 1e-9);
+    let n = normalize(mix(own, in.n, smoothstep(0.1, 0.5, dot(own, in.n))));
     let slope = clamp(-dot(n, way), 0., 1.);
     let mirrored = 0.02 + 0.98 * pow(1. - slope, 5.);
     let back = reflect(way, n);
@@ -232,15 +240,21 @@ fn wet_fragment(in: Skin) -> @location(0) vec4<f32> {
     }
     // What the surface sends back like a mirror, with the sun as a bright spot.
     let half_way = normalize(look.sun - way);
-    let spark = pow(max(dot(n, half_way), 0.), 350.) * 60. * shadow;
+    // Where the surface turns much within a pixel, the spot is as much wider and paler (after
+    // Toksvig 2005), or small waves would glitter.
+    let turns = dpdx(in.n);
+    let turns_too = dpdy(in.n);
+    let calm = 1. / (1. + 350. * 0.5 * (dot(turns, turns) + dot(turns_too, turns_too)));
+    let spark = pow(max(dot(n, half_way), 0.), 350. * calm) * 60. * calm * shadow;
     // Where there is more liquid in that direction, it is not the sky that is seen.
     let is_free = smoothstep(-0.5, 0.8, roughly(p + back * 2.5));
     let mirror = sky(back) * is_free;
     var light = mirror * mirrored + look.sun_color.rgb * spark * (0.04 + mirrored);
 
     if look.kind == 1u {
-        // How much sky a place sees, from how free the space above it is.
-        let free = clamp(0.35 + 0.65 * roughly(p + n * 2.) / FAR, 0.15, 1.);
+        // How much sky a place sees, from how free the space above it is. The space to the eye
+        // is free, or it would not be seen.
+        let free = clamp(0.35 + 0.65 * max(roughly(p + n * 2.), roughly(p - way * 2.)) / FAR, 0.15, 1.);
         // Paint lets a little light through, so its shadows are soft.
         let lit = look.sun_color.rgb * max(sunny * 0.85 + 0.15, 0.) * shadow
             + look.sky_color.rgb * (1.6 + n.y * 0.8) * free;
@@ -265,10 +279,8 @@ fn wet_fragment(in: Skin) -> @location(0) vec4<f32> {
 @fragment
 fn wet_hidden(in: Skin) -> @location(0) vec4<f32> {
     let near = 1. / (distance(in.p, eye_at()) * look.cell);
-    if look.kind == 1u {
-        return vec4(near, near, near, 1.);
-    }
-    return vec4(0.);
+    // Clear liquid shows what is behind it itself, bent.
+    return vec4(near, near, near, 1.);
 }
 
 // Spray: drops that fly on their own, as small balls.

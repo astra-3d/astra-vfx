@@ -1,6 +1,7 @@
 //! Draws small pictures and looks at their pixels.
 use vfx_draw::{Eye, Glow, Light, Line, Shine, Shown, Stage, Target, Vec3};
 use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
+use vfx_plan::{Body, Form, PackedBody, Quat};
 
 /// One for all tests: some drivers do not survive that many are opened and closed at once.
 fn card() -> &'static Gpu {
@@ -25,6 +26,18 @@ fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -
 }
 /// A ball of liquid with a radius of 3 m in the middle, red or clear, before these lines.
 fn liquid(eye: Eye, lines: &[Line], is_painted: bool, light: Light) -> Vec<[u8; 4]> {
+    liquid_and(eye, lines, is_painted, light, &[], None, None)
+}
+/// And with these sparks, with smoke, and with a shape in its way.
+fn liquid_and(
+    eye: Eye,
+    lines: &[Line],
+    is_painted: bool,
+    light: Light,
+    sparks: &[[f32; 8]],
+    fog: Option<[f32; 2]>,
+    solid: Option<Body>,
+) -> Vec<[u8; 4]> {
     let gpu = card();
     let none = wgpu::BufferUsages::empty();
     let half = |v: f32| u32::from(half_bits(v));
@@ -70,7 +83,13 @@ fn liquid(eye: Eye, lines: &[Line], is_painted: bool, light: Light) -> Vec<[u8; 
         slopes: gpu.upload("slopes", &slopes, none),
         pieces: gpu.upload("pieces", &pieces, none),
         call: gpu.upload("call", &call, wgpu::BufferUsages::INDIRECT),
-        solids: (gpu.buffer("solids", 64, none), 0),
+        solids: solid.map_or_else(
+            || (gpu.buffer("solids", 64, none), 0),
+            |b| {
+                let packed = [PackedBody::new(&b)];
+                (gpu.upload("solids", bytemuck::cast_slice(&packed), none), 1)
+            },
+        ),
         spray: gpu.buffer("spray", 5, none),
         count: gpu.buffer("count", 11, wgpu::BufferUsages::INDIRECT),
         paints: gpu.buffer("paints", 256, wgpu::BufferUsages::UNIFORM),
@@ -78,7 +97,7 @@ fn liquid(eye: Eye, lines: &[Line], is_painted: bool, light: Light) -> Vec<[u8; 
         cell: 1.,
         origin: [-260.; 3],
     };
-    draw(eye, lines, &[], &[], None, &[light], &[surface])
+    draw(eye, lines, sparks, &[], fog, &[light], &[surface])
 }
 /// And with a block of 8 × 8 × 8 m around the middle, evenly full of smoke and flame, and with
 /// lights that shine on it.
@@ -416,4 +435,62 @@ fn liquid_covers_bends_and_throws_a_shadow() {
     let sides = [16, SIDE as usize - 16].map(differs);
     println!("{sides:?}");
     assert!((sides[0] - sides[1]).abs() > 40, "{sides:?}");
+}
+#[test]
+fn clear_liquid_shows_sparks_behind_it_and_paint_hides_them() {
+    let eye = Eye {
+        yaw: 0.,
+        pitch: 0.,
+        distance: 14.,
+        target: Vec3::ZERO,
+    };
+    let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
+    let to_eye = (eye.position() - eye.target).normalize();
+    // From above and black, so there is only the light of the spark.
+    let light = || Light {
+        shine: Shine::Sun(Vec3::Y),
+        color: [0.; 3],
+    };
+    // Blue, as so much water takes away all of the red.
+    let blue = |is_painted, far: f32| {
+        let [x, y, z] = (to_eye * far).to_array();
+        let spark = [x, y, z, 1., 0., 0., 0., 2.];
+        let with = liquid_and(eye, &[], is_painted, light(), &[spark], None, None);
+        let without = liquid(eye, &[], is_painted, light());
+        i32::from(with[middle][2]) - i32::from(without[middle][2])
+    };
+    let [clear, paint] = [false, true].map(|p| [blue(p, -6.), blue(p, 6.)]);
+    println!("{clear:?} {paint:?}");
+    assert!(clear[0] > 10 && clear[1] > 60, "{clear:?}");
+    assert!(paint[0].abs() < 5 && paint[1] > 60, "{paint:?}");
+}
+#[test]
+fn the_shadow_of_liquid_falls_on_shapes() {
+    let eye = Eye {
+        yaw: 0.6,
+        pitch: -0.18,
+        distance: 30.,
+        target: Vec3::ZERO,
+    };
+    let to_eye = (eye.position() - eye.target).normalize();
+    let aside = to_eye.cross(Vec3::Y).normalize();
+    // Under the floor, seen from there, or the shadow would fall on the floor first.
+    let place = aside * 6. - Vec3::Y * 5.;
+    let light = || Light {
+        shine: Shine::Sun((to_eye * 2. - place).normalize()),
+        color: [6.; 3],
+    };
+    let solid = Body {
+        form: Form::Ball,
+        half: Vec3::splat(3.),
+        place,
+        turn: Quat::IDENTITY,
+    };
+    let [with, without] =
+        [Some(solid), None].map(|s| liquid_and(eye, &[], true, light(), &[], None, s));
+    let darker = with.iter().zip(&without);
+    let darker = darker.filter(|(a, b)| i32::from(a[2]) + 40 < i32::from(b[2]));
+    let darker = darker.count();
+    println!("{darker}");
+    assert!(darker > 40, "{darker}");
 }

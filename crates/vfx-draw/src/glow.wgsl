@@ -18,8 +18,9 @@ struct Look {
     newest: u32,
     since: f32,
     apart: f32,
-    gap_a: u32,
-    gap_b: u32,
+    // Whether only what lies behind liquid is drawn, for the picture that clear liquid bends.
+    is_behind: u32,
+    gap: u32,
     colors: array<vec4<f32>, 64>,
 }
 // A straight part of a line.
@@ -40,6 +41,8 @@ struct Spark {
 @group(0) @binding(3) var<storage, read> pieces: array<Piece>;
 // Where smoke hides what is behind it, as fog.wgsl has it. All 0 where there is none.
 @group(0) @binding(4) var hidden: texture_2d<f32>;
+// One over the distance to liquid, 0 where there is none. As large as `hidden`, if both are there.
+@group(0) @binding(6) var liquid: texture_2d<f32>;
 
 struct Streak {
     @builtin(position) at: vec4<f32>,
@@ -58,6 +61,12 @@ fn seen(p: vec3<f32>) -> vec3<f32> {
 
 // The share of light that comes through the smoke from a place at `at` in the picture.
 fn comes_through(place: vec3<f32>, at: vec2<f32>) -> f32 {
+    let far = distance(place, look.position.xyz);
+    let wet = vec2<f32>(textureDimensions(liquid));
+    let there = clamp((at * vec2(0.5, -0.5) + 0.5) * wet, vec2(0.), wet - 1.);
+    if (textureLoad(liquid, vec2<i32>(there), 0).x * far > 1.) != (look.is_behind == 1u) {
+        return 0.;
+    }
     let size = vec2<f32>(textureDimensions(hidden));
     let spot = clamp((at * vec2(0.5, -0.5) + 0.5) * size, vec2(0.), size - 1.);
     let h = textureLoad(hidden, vec2<i32>(spot), 0);
@@ -66,7 +75,6 @@ fn comes_through(place: vec3<f32>, at: vec2<f32>) -> f32 {
         return 1.;
     }
     // One over each distance; where it is not reached, the end comes next.
-    let far = distance(place, look.position.xyz);
     var share = 1.;
     share = mix(share, select(1. - h.w, 0.75, h.y > 0.), smoothstep(0.94, 1.02, far * h.x));
     if h.y > 0. {
@@ -289,6 +297,31 @@ struct Whole {
 fn whole_vertex(@builtin(vertex_index) i: u32) -> Whole {
     let uv = vec2(f32(i & 1u) * 2., f32(i >> 1u) * 2.);
     return Whole(vec4(uv.x * 2. - 1., 1. - uv.y * 2., 0., 1.), uv);
+}
+// Smoke where there is liquid too: only what is before it, or only what is behind.
+fn smoke_at(uv: vec2<f32>, is_behind: bool) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(image));
+    let q = uv * size - 0.5;
+    let c = floor(q);
+    let f = q - c;
+    var sum = vec4(0.);
+    for (var i = 0u; i < 4u; i++) {
+        let k = vec2(f32(i & 1u), f32(i >> 1u));
+        let at = vec2<i32>(clamp(c + k, vec2(0.), size - 1.));
+        if (textureLoad(liquid, at, 0).x > textureLoad(hidden, at, 0).x) == is_behind {
+            let w = mix(1. - f, f, k);
+            sum += textureLoad(image, at, 0) * w.x * w.y;
+        }
+    }
+    return sum;
+}
+@fragment
+fn smoke_before(in: Whole) -> @location(0) vec4<f32> {
+    return smoke_at(in.uv, false);
+}
+@fragment
+fn smoke_behind(in: Whole) -> @location(0) vec4<f32> {
+    return smoke_at(in.uv, true);
 }
 fn four(uv: vec2<f32>, reach: f32) -> vec4<f32> {
     let d = reach / vec2<f32>(textureDimensions(image));

@@ -24,7 +24,7 @@ As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is don
 ## Not there yet
 
 - The window itself cannot tell what each pass costs, as Astra does not ask the graphics card for that. The profiler measures on a device of its own; of the window it shows the length of frames and the work of the processor.
-- Liquid: *Tension* and the *Foam* output do nothing yet, and sources give liquid only from shapes, not from particles or lines. Clear water bends only the floor and the outlines behind it, not other liquid, sparks or smoke. Lamps and fire do not light it, only a sun and the sky. Its shadow falls on the floor at height 0 only, not on shapes, and spray throws none. Smoke is always drawn over it. Neither pushes the other. A liquid can have a million drops and touch 2 million cells; what is beyond that is cut off, and the status line says so. The thickest one still flows, slower the larger the cells are.
+- Liquid: *Tension* and the *Foam* output do nothing yet, and sources give liquid only from shapes, not from particles or lines. Clear water bends the floor, paint, sparks and smoke behind it, but not other clear water, and only its nearest surface is drawn. Lamps and fire do not light it, only a sun and the sky. Its shadow falls on the floor and on the shapes of its *Colliders* (with several liquids, on those of one), and spray throws none. Smoke is either before it or behind it, by where the smoke begins to be dense. Where a sheet gets thinner than the drops can fill, it tears into holes. Neither pushes the other. A liquid can have a million drops and touch 2 million cells; what is beyond that is cut off, and the status line says so. The thickest one still flows, slower the larger the cells are.
 - *Scene* and *Picture Sheet* do nothing: everything that is on is drawn, linked to a scene or not. The settings of all these nodes are a first draft, and until the first release files may break.
 - Smoke can seep through a wall that lies exactly between two cells, as such faces count as half open. Liquid does not.
 - Gas: one *Gas* node can fill 4.2 million cells in a space of 512 cells along each side, and takes about 245 MB for that, whether it is filled or not. What does not fit is cut off, and the line at the bottom of the window says so; it does not for what leaves the space. Sources too large for the space get larger cells than the setting says. Matter from points and lines has no speed of its own, and is at most 4 cells thick. Colliders stand still for the flow, even when they move. There is no frame cache, so jumping back plays everything again.
@@ -81,11 +81,12 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 | *Fireball*, 3.2 s, its largest | 1,464,000 | 17.7 ms |
 | *Thunderstorm*, 2 s | 637,000 | 9.1 ms |
 | *Thunderstorm*, 4 s, its largest | 1,059,000 | 13.5 ms |
-| *Splash*, 0.8 s | 285,000 and 206,000 drops | 11.5 ms |
-| *Splash*, 1.5 s, its largest | 1,295,000 and 206,000 drops | 32.3 ms |
-| *Splash*, 4.6 s | 373,000 and 123,000 drops | 11.5 ms |
+| *Splash*, 0.8 s | 212,000 and 193,000 drops | 5.5 ms |
+| *Splash*, 1.5 s | 960,000 and 193,000 drops | 10.9 ms |
+| *Splash*, 2.0 s, its largest | about 1,150,000 and 193,000 drops | 13.4 ms |
+| *Splash*, 4.6 s | 298,000 and 120,000 drops | 5.0 ms |
 
-**_Splash_ takes twice as long as it may while it splashes**, for about two seconds, and plays slower there. Drawing its surface takes 40 %, nearly all of it for finding where a ray meets it; light and shadow cost little. The target of a million drops in 14 ms has not been measured.
+*Splash* takes 6.9 ms on average, and none of its steps more than 16.7 ms. With clear water it is 8.5 ms, and 16.2 ms at its largest, which leaves no room for more. The target of a million drops in 14 ms has not been measured.
 
 **The end of *Fireball* is over the 16.7 ms that 60 frames a second allow**, in about 25 of its 195 steps. Most goes into drawing smoke (a third), the pressure (a quarter) and moving (a fifth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.5 ms.
 

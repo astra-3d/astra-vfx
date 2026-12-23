@@ -43,8 +43,16 @@ pub struct Wet {
     /// Read where a liquid has no paint.
     clear: wgpu::Buffer,
 }
+/// What clear liquid bends: the stage and the light behind it, and how to read them.
+#[derive(Clone, Copy)]
+pub struct Behind<'a> {
+    pub stage: &'a wgpu::TextureView,
+    pub light: &'a wgpu::TextureView,
+    pub sampler: &'a wgpu::Sampler,
+}
 /// What drawing one liquid needs.
 pub struct Seen {
+    is_clear: bool,
     /// Its pieces, and how many there are.
     surface: wgpu::BindGroup,
     call: wgpu::Buffer,
@@ -52,6 +60,13 @@ pub struct Seen {
     spray: Option<(wgpu::BindGroup, wgpu::Buffer)>,
     /// Its pieces as the sun sees them, and what catches the shadow.
     shadow: Option<[wgpu::BindGroup; 2]>,
+}
+/// Which liquids are drawn, or all as what hides others.
+#[derive(Clone, Copy)]
+pub enum Which {
+    All,
+    Painted,
+    Hiding,
 }
 impl Wet {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
@@ -106,6 +121,9 @@ impl Wet {
                     } else {
                         TriangleStrip
                     },
+                    // What faces away lies behind something, and in thin sheets it would come
+                    // through.
+                    cull_mode: (vertex == "wet_vertex").then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: depth.map(|(writes, compare)| wgpu::DepthStencilState {
@@ -178,7 +196,7 @@ impl Wet {
         size: [u32; 2],
         eye: Eye,
         (surfaces, lights): (&[Surface], &[Light]),
-        behind: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
+        behind: Option<Behind<'_>>,
     ) -> Vec<Seen> {
         let [position, right, up, forward] = eye.vectors(size);
         let (way, light) = sun(lights);
@@ -210,7 +228,7 @@ impl Wet {
                 // Without a picture of what is behind there is a single pixel.
                 kind: match (&s.paint, behind) {
                     (Some(_), _) => 1,
-                    (None, Some((view, _))) if view.texture().width() > 1 => 2,
+                    (None, Some(b)) if b.stage.texture().width() > 1 => 2,
                     _ => 0,
                 },
                 sun_color: [r, g * 0.94, b * 0.84, 1.],
@@ -244,16 +262,18 @@ impl Wet {
                 (11, &s.corners),
             ];
             let call = s.call.clone();
-            let seen = if let Some((view, sampler)) = behind {
+            let seen = if let Some(behind) = behind {
                 let picture = [
-                    (9, TextureView(view)),
-                    (10, Sampler(sampler)),
+                    (9, TextureView(behind.stage)),
+                    (10, Sampler(behind.sampler)),
+                    (14, TextureView(behind.light)),
                     (13, TextureView(&self.sunny)),
                 ];
                 let buffers = [&pieces[..], &[(2, &s.skin), (3, paint), (12, &s.slopes)]].concat();
                 let balls = [look, (5, &s.spray), (6, &s.count), (7, &s.paints)];
                 let sunny = [(1, TextureView(&self.sunny))];
                 Seen {
+                    is_clear: s.paint.is_none(),
                     surface: bind(&self.draw, &buffers, &picture),
                     call,
                     spray: Some((bind(&self.ball, &balls, &[]), s.count.clone())),
@@ -264,6 +284,7 @@ impl Wet {
                 }
             } else {
                 Seen {
+                    is_clear: s.paint.is_none(),
                     surface: bind(&self.hide, &[&pieces[..], &[(12, &s.slopes)]].concat(), &[]),
                     call,
                     spray: None,
@@ -288,8 +309,8 @@ impl Wet {
             }
         }
     }
-    /// Draws what [`Self::prepare`] gave.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, groups: &[Seen], hides: bool) {
+    /// Draws those that [`Self::prepare`] gave of which this is asked.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, groups: &[Seen], which: Which) {
         // One picture has the shadows of all.
         let shadow = groups.first().and_then(|g| g.shadow.as_ref());
         if let Some([_, catch]) = shadow {
@@ -297,13 +318,21 @@ impl Wet {
             pass.set_bind_group(0, catch, &[]);
             pass.draw(0..3, 0..1);
         }
-        for seen in groups {
-            pass.set_pipeline(if hides { &self.hide } else { &self.draw });
+        let is_asked = |seen: &&Seen| !matches!(which, Which::Painted) || !seen.is_clear;
+        for seen in groups.iter().filter(is_asked) {
+            pass.set_pipeline(match which {
+                Which::Hiding => &self.hide,
+                _ => &self.draw,
+            });
             pass.set_bind_group(0, &seen.surface, &[]);
             pass.draw_indirect(&seen.call, 0);
         }
         // Spray after all surfaces, as it does not cover all of a pixel.
-        for (group, count) in groups.iter().filter_map(|g| g.spray.as_ref()) {
+        for (group, count) in groups
+            .iter()
+            .filter(is_asked)
+            .filter_map(|g| g.spray.as_ref())
+        {
             pass.set_pipeline(&self.ball);
             pass.set_bind_group(0, group, &[]);
             pass.draw_indirect(count, Surface::SPRAY);

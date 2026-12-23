@@ -2,7 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
 
 use crate::fog::{Fog, Light};
-use crate::wet::{DEPTH, Wet};
+use crate::wet::{Behind, DEPTH, Wet, Which};
 use crate::{Eye, Stage, Target};
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -26,7 +26,8 @@ struct Look {
     newest: u32,
     since: f32,
     apart: f32,
-    gaps: [u32; 2],
+    is_behind: u32,
+    gap: u32,
     colors: [[f32; 4]; 64],
 }
 
@@ -56,6 +57,8 @@ pub struct Glow {
     smaller: wgpu::RenderPipeline,
     larger: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
+    /// Smoke before liquid, and behind it.
+    smoke: [wgpu::RenderPipeline; 2],
     /// Only made once there is smoke, as few effects need it.
     fog: Option<Fog>,
     /// The same for liquids.
@@ -78,8 +81,10 @@ struct Pictures {
     fog: (wgpu::TextureView, wgpu::BindGroup),
     /// Where smoke hides what is behind it.
     hidden: wgpu::TextureView,
-    /// The stage alone. Only made once there is clear liquid.
-    behind: Option<wgpu::TextureView>,
+    /// The stage alone, and the light behind clear liquid. Only made once there is some.
+    behind: Option<[wgpu::TextureView; 2]>,
+    /// How near liquid is, at half the size.
+    near: wgpu::TextureView,
     /// How near liquid is. Only made once there is some.
     depth: Option<wgpu::TextureView>,
     /// One pixel, which is never drawn on.
@@ -157,6 +162,7 @@ impl Glow {
             smaller: whole("smaller", LIGHT, None),
             larger: whole("larger", LIGHT, add),
             develop: whole("develop", format, over),
+            smoke: ["smoke_before", "smoke_behind"].map(|entry| whole(entry, LIGHT, over)),
             fog: None,
             wet: None,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -229,6 +235,7 @@ impl Glow {
             fog: (fog, fog_data),
             hidden: picture(1),
             behind: None,
+            near: picture(1),
             depth: None,
             nothing: picture(31),
         }
@@ -271,12 +278,12 @@ impl Glow {
         let stage = stage.filter(|_| surfaces.iter().any(|s| s.paint.is_none()));
         if let Some(stage) = stage {
             if self.pictures.as_ref().is_some_and(|p| p.behind.is_none()) {
-                let picture = self.picture(size, 0, self.format);
+                let pictures = [self.format, LIGHT].map(|f| self.picture(size, 0, f));
                 if let Some(p) = &mut self.pictures {
-                    p.behind = Some(picture);
+                    p.behind = Some(pictures);
                 }
             }
-            if let Some(view) = self.pictures.as_ref().and_then(|p| p.behind.as_ref()) {
+            if let Some([view, _]) = self.pictures.as_ref().and_then(|p| p.behind.as_ref()) {
                 stage.record(encoder, view);
             }
         }
@@ -295,33 +302,38 @@ impl Glow {
                 shown,
             );
         }
+        // Clear liquid is drawn after all that it bends.
+        let bent = stage.and(pictures.behind.as_ref()).map(|[_, light]| light);
         let mut wet = Vec::new();
+        let is_mixed = !surfaces.is_empty() && !(is_dark && volumes.is_empty());
         if !surfaces.is_empty() {
             let liquid = self.wet.get_or_insert_with(|| Wet::new(&self.gpu, LIGHT));
             let behind = stage.and(pictures.behind.as_ref());
-            let behind = (behind.unwrap_or(&pictures.nothing), &self.sampler);
+            let nothing = &pictures.nothing;
+            let (stage, light) = behind.map_or((nothing, nothing), |[s, l]| (s, l));
+            let behind = Behind {
+                stage,
+                light,
+                sampler: &self.sampler,
+            };
             wet = liquid.prepare(&self.gpu, size, eye, (surfaces, lights), Some(behind));
             liquid.shine(&self.gpu, encoder, &wet);
-            if !is_dark {
+            if is_mixed {
                 let half = size.map(|v| (v / 2).max(1));
                 let groups = liquid.prepare(&self.gpu, half, eye, (surfaces, lights), None);
-                let load = if volumes.is_empty() {
-                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                } else {
-                    wgpu::LoadOp::Load
-                };
-                let views = [(&pictures.hidden, load)];
+                let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+                let views = [(&pictures.near, clear)];
                 let mut pass = self.gpu.draw(encoder, "liquid: what it hides", views);
-                liquid.draw(&mut pass, &groups, true);
+                liquid.draw(&mut pass, &groups, Which::Hiding);
             }
         }
-        // Without smoke and liquid nothing is hidden, and an empty picture says so.
-        let hidden = if volumes.is_empty() && surfaces.is_empty() {
-            &pictures.nothing
-        } else {
-            &pictures.hidden
-        };
-        while self.looks.len() < points.len() + lines.len() {
+        // Without smoke or liquid nothing is hidden, and an empty picture says so.
+        let or_nothing = |is_there, view| if is_there { view } else { &pictures.nothing };
+        let hidden = or_nothing(!volumes.is_empty(), &pictures.hidden);
+        let near = or_nothing(is_mixed, &pictures.near);
+        // Once for what is before liquid, and once more for what clear liquid bends.
+        let many = points.len() + lines.len();
+        while self.looks.len() < many * 2 {
             self.looks
                 .push(self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("look of particles"),
@@ -346,39 +358,20 @@ impl Glow {
             newest: 0,
             since: 0.,
             apart: 0.,
-            gaps: [0; 2],
+            is_behind: 0,
+            gap: 0,
             colors: [[1.; 4]; 64],
         };
-        let points_ = points.iter().map(|p| {
-            let look = Look {
-                size: p.size,
-                trail: p.trail,
-                first: p.first,
-                mask: p.capacity - 1,
-                variety: p.variety,
-                moment: p.moment,
-                rows: p.path.as_ref().map_or(0, |p| p.rows),
-                newest: p.path.as_ref().map_or(0, |p| p.newest),
-                since: p.path.as_ref().map_or(0., |p| p.since),
-                apart: p.path.as_ref().map_or(0., |p| p.apart),
-                ..look
-            };
-            (&self.streak, 1, &p.data, p.count, &p.colors, look)
-        });
-        let lines = lines.iter();
-        let lines = lines.map(|l| (&self.line, 3, &l.data, l.count, &l.colors, look));
-        let all = points_.chain(lines).zip(&self.looks);
-        let all = all.filter(|((_, _, _, count, ..), _)| *count > 0);
         let bind = |pipeline: &wgpu::RenderPipeline, buffers: &[(u32, &wgpu::Buffer)]| {
-            let smoke = wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(hidden),
-            };
+            let hiding = [(4, hidden), (6, near)].map(|(binding, view)| wgpu::BindGroupEntry {
+                binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
             let entries = buffers.iter().map(|(binding, b)| wgpu::BindGroupEntry {
                 binding: *binding,
                 resource: b.as_entire_binding(),
             });
-            let entries: Vec<_> = entries.chain([smoke]).collect();
+            let entries: Vec<_> = entries.chain(hiding).collect();
             let device = &self.gpu.device;
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("what shines"),
@@ -386,52 +379,114 @@ impl Glow {
                 entries: &entries,
             })
         };
-        let mut groups: Vec<_> = all
-            .map(
-                |((pipeline, binding, data, count, colors, mut look), buffer)| {
-                    for (to, color) in look.colors.iter_mut().zip(colors) {
-                        *to = *color;
-                    }
-                    queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
-                    let group = bind(pipeline, &[(0, buffer), (binding, data)]);
-                    (pipeline, group, count)
-                },
-            )
-            .collect();
-        // Trails that bend, a piece for each two places.
-        for (p, look) in points.iter().zip(&self.looks) {
-            if let Some(path) = p.path.as_ref().filter(|_| p.count > 0) {
-                let buffers = [(0, look), (1, &p.data), (5, &path.data)];
-                let group = bind(&self.path, &buffers);
-                groups.push((&self.path, group, p.count * (path.rows - 1)));
+        let shining = |is_behind: bool| {
+            let looks = &self.looks[if is_behind { many } else { 0 }..];
+            let points_ = points.iter().map(|p| {
+                let look = Look {
+                    size: p.size,
+                    trail: p.trail,
+                    first: p.first,
+                    mask: p.capacity - 1,
+                    variety: p.variety,
+                    moment: p.moment,
+                    rows: p.path.as_ref().map_or(0, |p| p.rows),
+                    newest: p.path.as_ref().map_or(0, |p| p.newest),
+                    since: p.path.as_ref().map_or(0., |p| p.since),
+                    apart: p.path.as_ref().map_or(0., |p| p.apart),
+                    ..look
+                };
+                (&self.streak, 1, &p.data, p.count, &p.colors, look)
+            });
+            let lines = lines.iter();
+            let lines = lines.map(|l| (&self.line, 3, &l.data, l.count, &l.colors, look));
+            let all = points_.chain(lines).zip(looks);
+            let all = all.filter(|((_, _, _, count, ..), _)| *count > 0);
+            let mut groups: Vec<_> = all
+                .map(
+                    |((pipeline, binding, data, count, colors, mut look), buffer)| {
+                        for (to, color) in look.colors.iter_mut().zip(colors) {
+                            *to = *color;
+                        }
+                        look.is_behind = is_behind.into();
+                        queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
+                        let group = bind(pipeline, &[(0, buffer), (binding, data)]);
+                        (pipeline, group, count)
+                    },
+                )
+                .collect();
+            // Trails that bend, a piece for each two places.
+            for (p, look) in points.iter().zip(looks) {
+                if let Some(path) = p.path.as_ref().filter(|_| p.count > 0) {
+                    let buffers = [(0, look), (1, &p.data), (5, &path.data)];
+                    let group = bind(&self.path, &buffers);
+                    groups.push((&self.path, group, p.count * (path.rows - 1)));
+                }
             }
-        }
+            groups
+        };
         let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         {
+            // Where there is both smoke and liquid, it has to be said which is before the other.
+            let smoke = |pass: &mut wgpu::RenderPass<'_>, is_behind: bool| {
+                if volumes.is_empty() {
+                    return;
+                }
+                let pipeline = &self.smoke[usize::from(is_behind)];
+                let entries = [(0, &pictures.fog.0), (4, hidden), (6, near)];
+                let entries = entries.map(|(binding, view)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::TextureView(view),
+                });
+                let group = (self.gpu.device).create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("smoke and liquid"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &entries,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.draw(0..3, 0..1);
+            };
+            let shine = |pass: &mut wgpu::RenderPass<'_>, is_behind| {
+                for (pipeline, group, count) in &shining(is_behind) {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw(0..4, 0..*count);
+                }
+            };
+            let depth = pictures.depth.as_ref();
+            let depth = depth.map(|d| (d, wgpu::StoreOp::Discard));
+            let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+            if let Some((view, liquid)) = bent.zip(self.wet.as_ref()) {
+                {
+                    let views = [(view, clear)];
+                    let mut pass = self.gpu.draw_deep(encoder, "liquid: behind", views, depth);
+                    liquid.draw(&mut pass, &wet, Which::Painted);
+                }
+                let views = [(view, wgpu::LoadOp::Load)];
+                let mut pass = self.gpu.draw(encoder, "liquid: behind", views);
+                if is_mixed {
+                    smoke(&mut pass, true);
+                    shine(&mut pass, true);
+                }
+            }
             // How opaque the light is, only smoke says.
             let mut load = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
             if let Some(liquid) = self.wet.as_ref().filter(|_| !wet.is_empty()) {
                 let views = [(&pictures.views[0], load)];
-                let mut pass = {
-                    let depth = pictures.depth.as_ref();
-                    let depth = depth.map(|d| (d, wgpu::StoreOp::Discard));
-                    self.gpu.draw_deep(encoder, "liquid: draw", views, depth)
-                };
-                liquid.draw(&mut pass, &wet, false);
+                let mut pass = self.gpu.draw_deep(encoder, "liquid: draw", views, depth);
+                liquid.draw(&mut pass, &wet, Which::All);
                 load = wgpu::LoadOp::Load;
             }
             let views = [(&pictures.views[0], load)];
             let mut pass = self.gpu.draw(encoder, "sparks and lines", views);
-            if !volumes.is_empty() {
+            if is_mixed {
+                smoke(&mut pass, false);
+            } else if !volumes.is_empty() {
                 pass.set_pipeline(&self.larger);
                 pass.set_bind_group(0, &pictures.fog.1, &[]);
                 pass.draw(0..3, 0..1);
             }
-            for (pipeline, group, count) in &groups {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, group, &[]);
-                pass.draw(0..4, 0..*count);
-            }
+            shine(&mut pass, false);
         }
         let mut whole = |name, view, load, pipeline, group| {
             let mut pass = self.gpu.draw(encoder, name, [(view, load)]);

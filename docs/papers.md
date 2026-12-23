@@ -16,6 +16,9 @@ The entries were checked against the registry of papers (Crossref) on 23 Decembe
 | Obstacles | [Variational solid-fluid coupling](https://doi.org/10.1145/1275808.1276502), Batty, Bertails, Bridson 2007 | Obstacles that cut through cells |
 | Fire | [Physically based modeling and animation of fire](https://doi.org/10.1145/566570.566643), Nguyen, Fedkiw, Jensen 2002; [Physics-based combustion simulation](https://doi.org/10.1145/3526213), Nielsen and others 2022 | What fuel, heat and expansion do |
 | Liquid | [Animating sand as a fluid](https://doi.org/10.1145/1186822.1073298), Zhu, Bridson 2005; [The affine particle-in-cell method](https://doi.org/10.1145/2766996), Jiang and others 2015 | Moving between particles and grid without noise or loss |
+| Liquid | Constrained elastic surface nets, Gibson 1998 | A surface as pieces between corners, one corner in a cell |
+| Liquid | Mipmapping normal maps, Toksvig 2005 | Bright spots on what is rough below a pixel |
+| Liquid | [Preserving fluid sheets with adaptively sampled anisotropic particles](https://doi.org/10.1109/TVCG.2012.87), Ando, Thürey, Tsuruno 2012 | Finding thin sheets and filling them. Not used so far |
 | Liquid | [Narrow band FLIP](https://doi.org/10.1111/cgf.12825), Ferstl and others 2016 | Particles only near the surface |
 | Surface | [Anisotropic kernels](https://doi.org/10.1145/2421636.2421641), Yu, Turk 2013; [Dual contouring](https://doi.org/10.1145/566570.566586), Ju and others 2002 | Smooth sheets instead of blobs; sharp edges |
 | Foam | [Unified spray, foam and air bubbles](https://doi.org/10.1007/s00371-012-0697-9), Ihmsen and others 2012 | Where foam starts |
