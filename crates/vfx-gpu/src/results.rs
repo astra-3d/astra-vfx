@@ -6,7 +6,8 @@ pub const WEIGHT: &str = include_str!("weight.wgsl");
 ///
 /// Each takes 32 bytes: its place and its age, then its speed and how long it lives. They lie
 /// in a ring: number `n` is at `n % capacity`, and those from `first` on are the living ones.
-/// Some of them may be dead already, which their age tells.
+/// Some of them may be dead already, which their age tells. A life below 0 means that it still
+/// flies unseen with another one, until that bursts.
 #[derive(Clone, Debug)]
 pub struct Points {
     /// The ring.
@@ -27,6 +28,26 @@ pub struct Points {
     pub trail: f32,
     /// Linear light and the share of the size, from death to birth. At most 64.
     pub colors: Vec<[f32; 4]>,
+    /// Where they were. None where a trail is so short that it is a straight line.
+    pub path: Option<Path>,
+}
+
+/// Where particles were, for trails that bend.
+///
+/// Each has so many rows of three numbers, one after the other, in the order of
+/// [`Points::data`]. All write the same row at the same moment, and the rows go round.
+#[derive(Clone, Debug)]
+pub struct Path {
+    /// The places.
+    pub data: wgpu::Buffer,
+    /// How many each has.
+    pub rows: u32,
+    /// The one that was written last.
+    pub newest: u32,
+    /// How many seconds ago that was.
+    pub since: f32,
+    /// How many seconds lie between two rows.
+    pub apart: f32,
 }
 
 /// Lines on the graphics card, as solvers give them to drawing and exports.
@@ -59,6 +80,9 @@ pub struct Volume {
     /// Two words for each cell of each block, with four floats of 16 bits: smoke, heat, fuel
     /// and flame.
     pub matter: wgpu::Buffer,
+    /// Two words for each cell of each block, with three floats of 16 bits: how fast air flows
+    /// through its lower face along each axis, in m/s.
+    pub flow: wgpu::Buffer,
     /// How many groups of 256 it takes for 64 parts of each block that is there, as three
     /// numbers from this one on.
     pub groups: (wgpu::Buffer, u64),

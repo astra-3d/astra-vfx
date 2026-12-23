@@ -13,8 +13,8 @@ pub use bolts::Bolts;
 
 use std::collections::VecDeque;
 
-use vfx_gpu::{Gpu, Kernel, Points, Shader, WEIGHT};
-use vfx_plan::{BODIES, FORCES, Frame, Particles, Plan, Room, STEP};
+use vfx_gpu::{Gpu, Kernel, Path, Points, Shader, Volume, WEIGHT};
+use vfx_plan::{BODIES, FORCES, Frame, NodeId, Particles, Plan, Room, STEP};
 use wgpu::BufferUsages as Usage;
 
 /// Numbers of 32 bits that a particle takes.
@@ -31,6 +31,9 @@ pub struct Sparks {
     gpu: Gpu,
     start: Kernel,
     move_: Kernel,
+    drift: Kernel,
+    begin: Kernel,
+    note: Kernel,
     pools: Vec<Pool>,
     /// The step that comes next.
     next: u32,
@@ -40,6 +43,9 @@ pub struct Sparks {
 struct Pool {
     room: Room,
     data: wgpu::Buffer,
+    /// Places for trails that bend, and what the programs for them read: for new ones and for
+    /// all.
+    path: Option<(wgpu::Buffer, [wgpu::Buffer; 2])>,
     lists: [wgpu::Buffer; 4],
     /// The number that the next particle gets.
     born: u32,
@@ -80,10 +86,14 @@ impl Sparks {
     pub fn new(gpu: &Gpu) -> Self {
         let pieces = [BODIES, FORCES, WEIGHT, include_str!("step.wgsl")];
         let shader = Shader::new(gpu, "sparks", &pieces);
+        let path = Shader::new(gpu, "paths", &[include_str!("path.wgsl")]);
         Self {
             gpu: gpu.clone(),
             start: shader.kernel("start", &[]),
             move_: shader.kernel("move_", &[]),
+            drift: shader.kernel("drift", &[]),
+            begin: path.kernel("begin", &[]),
+            note: path.kernel("note", &[]),
             pools: Vec::new(),
             next: 0,
         }
@@ -107,7 +117,11 @@ impl Sparks {
         let mut old = std::mem::take(&mut self.pools);
         for room in &plan.particles {
             self.gpu.work_for(Some(room.id.0));
-            let same = |p: &Pool| p.room.id == room.id && p.room.capacity == room.capacity;
+            let same = |p: &Pool| {
+                let r = &p.room;
+                r.id == room.id
+                    && (r.capacity, r.rows, r.apart) == (room.capacity, room.rows, room.apart)
+            };
             let kept = old.iter().position(same).map(|i| old.swap_remove(i));
             let mut pool = kept.unwrap_or_else(|| Pool::new(&self.gpu, room));
             pool.room = room.clone();
@@ -152,14 +166,24 @@ impl Sparks {
     }
     /// Does the next step. [`Self::prepare`] has to have seen the plan.
     pub fn step(&mut self, plan: &Plan) {
+        self.step_in(plan, &[]);
+    }
+    /// The same in the wind of these gases, each with its node.
+    pub fn step_in(&mut self, plan: &Plan, winds: &[(NodeId, Volume)]) {
         let step = self.next;
         let frame = plan.frame(step);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        self.record(&mut encoder, &frame, plan.seed());
+        self.record(&mut encoder, &frame, winds, plan.seed());
         self.gpu.queue.submit([encoder.finish()]);
     }
     /// Records the next step, which has to be handed in before the one after it is recorded.
-    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame, seed: u32) {
+    pub fn record(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        winds: &[(NodeId, Volume)],
+        seed: u32,
+    ) {
         for (pool, particles) in self.pools.iter_mut().zip(&frame.particles) {
             debug_assert_eq!(pool.room.id, particles.id);
             let fresh = pool.age(self.next, particles);
@@ -169,6 +193,8 @@ impl Sparks {
             }
             self.gpu.work_for(Some(particles.id.0));
             let pass = &mut self.gpu.compute(encoder, "fly");
+            let wind = winds.iter().find(|(id, _)| pool.room.wind == Some(*id));
+            let wind = wind.map(|(_, volume)| volume);
             let packed = pack::pack(particles, fresh, pool.count);
             let head = pack::Step {
                 time: frame.time,
@@ -184,7 +210,11 @@ impl Sparks {
                 life: particles.life,
                 bounce: particles.bounce,
                 variety: particles.variety,
-                gaps: [0; 3],
+                splits: particles.splits,
+                carry: particles.carry,
+                size: particles.size,
+                origin: wind.map_or([0.; 3], |w| w.origin),
+                cell: wind.map_or(1., |w| w.cell),
             };
             let lists: [&[u8]; 4] = [
                 bytemuck::bytes_of(&head),
@@ -212,8 +242,33 @@ impl Sparks {
                 self.start.times(pass, &data, fresh.div_ceil(64));
             }
             let data = [(0, head), (1, whole(&pool.data)), (2, bodies), (4, forces)];
-            let data = self.move_.bind(&data);
-            self.move_.times(pass, &data, pool.count.div_ceil(64));
+            let groups = pool.count.div_ceil(64);
+            if let Some(wind) = wind {
+                let more = [(5, whole(&wind.map)), (6, whole(&wind.flow))];
+                let data: Vec<_> = data.into_iter().chain(more).collect();
+                self.drift.times(pass, &self.drift.bind(&data), groups);
+            } else {
+                self.move_.times(pass, &self.move_.bind(&data), groups);
+            }
+            let Some((path, heads)) = &pool.path else {
+                continue;
+            };
+            let (first, count, room) = (pool.first(), pool.count, &pool.room);
+            let row = self.next / room.apart % room.rows;
+            let is_due = self.next.is_multiple_of(room.apart);
+            let new = first.wrapping_add(count - fresh);
+            for (kernel, head, first, count) in [
+                (&self.begin, &heads[0], new, fresh),
+                (&self.note, &heads[1], first, if is_due { count } else { 0 }),
+            ] {
+                if count > 0 {
+                    let words = [room.capacity - 1, first, count, row, room.rows];
+                    let bytes = bytemuck::cast_slice(&words);
+                    self.gpu.queue.write_buffer(head, 0, bytes);
+                    let data = [(0, whole(head)), (1, whole(&pool.data)), (2, whole(path))];
+                    kernel.times(pass, &kernel.bind(&data), count.div_ceil(64));
+                }
+            }
         }
         self.gpu.work_for(None);
         self.next += 1;
@@ -229,6 +284,16 @@ impl Sparks {
             trail: pool.look[1],
             variety: pool.look[2],
             moment: self.next,
+            path: pool.path.as_ref().map(|(data, _)| {
+                let (last, room) = (self.next.saturating_sub(1), &pool.room);
+                Path {
+                    data: data.clone(),
+                    rows: room.rows,
+                    newest: last / room.apart % room.rows,
+                    since: (last % room.apart) as f32 * STEP,
+                    apart: room.apart as f32 * STEP,
+                }
+            }),
             colors: pool.room.colors.clone(),
         })
     }
@@ -249,6 +314,11 @@ impl Pool {
         Self {
             room: room.clone(),
             data: gpu.buffer("sparks", room.capacity * WORDS, Usage::empty()),
+            path: (room.rows > 0).then(|| {
+                let words = room.capacity * room.rows * 3;
+                let heads = [(); 2].map(|()| gpu.buffer("step of paths", 8, Usage::UNIFORM));
+                (gpu.buffer("paths", words, Usage::empty()), heads)
+            }),
             lists: [true, false, false, false].map(|uniform| list(gpu, 256, uniform)),
             born: 0,
             living: VecDeque::new(),

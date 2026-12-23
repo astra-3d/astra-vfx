@@ -149,7 +149,7 @@ Smoke, dust, fire and explosions.
 
 Sparks, embers, snow and magic dust, with trails.
 
-- Takes: Sources+ (Source), Forces+ (Force), Colliders+ (Shape), Color (Color)
+- Takes: Sources+ (Source), Forces+ (Force), Colliders+ (Shape), Wind (Volume), Color (Color)
 - Gives: Points (Points), Trails (Lines)
 
 | Setting | Default | Values | |
@@ -160,6 +160,8 @@ Sparks, embers, snow and magic dust, with trails.
 | Variety | 0.5 | 0 to 1 | How different they are. Most get small, slow and short-lived, few large and fast, and they fly in uneven jets. |
 | Trail | 0 s | 0 to 60 | How long its trail stays. |
 | Bounce | 0.3 | 0 to 1 | How much speed is left after it hits something. |
+| Splits | 0 | 0 to 1 | How many burst into smaller ones on their way, so that they branch. Until then there are fewer to see. |
+| Carry | 4 1/s | 0 to 1000 | How strongly the smoke or fire linked to Wind takes it along. |
 | Size over life | Always high | a curve | How large it is from its start to its end, as a share of its size. |
 | Light over life | Always high | a curve | How bright it is from its start to its end. |
 

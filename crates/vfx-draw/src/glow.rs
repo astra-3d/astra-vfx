@@ -21,6 +21,10 @@ struct Look {
     mask: u32,
     variety: f32,
     moment: u32,
+    rows: u32,
+    newest: u32,
+    since: f32,
+    apart: f32,
     gaps: [u32; 2],
     colors: [[f32; 4]; 64],
 }
@@ -43,6 +47,7 @@ pub struct Glow {
     gpu: Gpu,
     streak: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
+    path: wgpu::RenderPipeline,
     smaller: wgpu::RenderPipeline,
     larger: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
@@ -136,6 +141,7 @@ impl Glow {
                 add,
             ),
             line: pipeline(["line_vertex", "line_fragment"], TriangleStrip, LIGHT, add),
+            path: pipeline(["path_vertex", "path_fragment"], TriangleStrip, LIGHT, add),
             smaller: whole("smaller", LIGHT, None),
             larger: whole("larger", LIGHT, add),
             develop: whole("develop", format, over),
@@ -273,6 +279,10 @@ impl Glow {
             mask: 0,
             variety: 0.,
             moment: 0,
+            rows: 0,
+            newest: 0,
+            since: 0.,
+            apart: 0.,
             gaps: [0; 2],
             colors: [[1.; 4]; 64],
         };
@@ -284,6 +294,10 @@ impl Glow {
                 mask: p.capacity - 1,
                 variety: p.variety,
                 moment: p.moment,
+                rows: p.path.as_ref().map_or(0, |p| p.rows),
+                newest: p.path.as_ref().map_or(0, |p| p.newest),
+                since: p.path.as_ref().map_or(0., |p| p.since),
+                apart: p.path.as_ref().map_or(0., |p| p.apart),
                 ..look
             };
             (&self.streak, 1, &p.data, p.count, &p.colors, look)
@@ -292,36 +306,43 @@ impl Glow {
         let lines = lines.map(|l| (&self.line, 3, &l.data, l.count, &l.colors, look));
         let all = points_.chain(lines).zip(&self.looks);
         let all = all.filter(|((_, _, _, count, ..), _)| *count > 0);
-        let groups: Vec<_> = all
+        let bind = |pipeline: &wgpu::RenderPipeline, buffers: &[(u32, &wgpu::Buffer)]| {
+            let smoke = wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(hidden),
+            };
+            let entries = buffers.iter().map(|(binding, b)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: b.as_entire_binding(),
+            });
+            let entries: Vec<_> = entries.chain([smoke]).collect();
+            let device = &self.gpu.device;
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("what shines"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            })
+        };
+        let mut groups: Vec<_> = all
             .map(
                 |((pipeline, binding, data, count, colors, mut look), buffer)| {
                     for (to, color) in look.colors.iter_mut().zip(colors) {
                         *to = *color;
                     }
                     queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
-                    let entry = |binding, buffer: &wgpu::Buffer| (binding, buffer.clone());
-                    let entries = [entry(0, buffer), entry(binding, data)];
-                    let [a, b] = entries.each_ref().map(|(binding, b)| wgpu::BindGroupEntry {
-                        binding: *binding,
-                        resource: b.as_entire_binding(),
-                    });
-                    let smoke = wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::TextureView(hidden),
-                    };
-                    let entries = [a, b, smoke];
-                    let group = self
-                        .gpu
-                        .device
-                        .create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("what shines"),
-                            layout: &pipeline.get_bind_group_layout(0),
-                            entries: &entries,
-                        });
+                    let group = bind(pipeline, &[(0, buffer), (binding, data)]);
                     (pipeline, group, count)
                 },
             )
             .collect();
+        // Trails that bend, a piece for each two places.
+        for (p, look) in points.iter().zip(&self.looks) {
+            if let Some(path) = p.path.as_ref().filter(|_| p.count > 0) {
+                let buffers = [(0, look), (1, &p.data), (5, &path.data)];
+                let group = bind(&self.path, &buffers);
+                groups.push((&self.path, group, p.count * (path.rows - 1)));
+            }
+        }
         let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         {
             // How opaque the light is, only smoke says.

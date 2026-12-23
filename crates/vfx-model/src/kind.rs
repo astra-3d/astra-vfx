@@ -435,7 +435,7 @@ kinds! {
         name: "Particles",
         group: "Solvers",
         about: "Sparks, embers, snow and magic dust, with trails.",
-        inputs: &[SOURCES, FORCES, COLLIDERS, one("color", "Color", Carries::Color)],
+        inputs: &[SOURCES, FORCES, COLLIDERS, one("wind", "Wind", Carries::Volume), one("color", "Color", Carries::Color)],
         outputs: &[out("points", "Points", Carries::Points), out("trails", "Trails", Carries::Lines)],
         properties: &[
             number(("rate", "Rate", "1/s"), 1000., (0., 1e7), "How many start in a second, where the source has the amount 1."),
@@ -444,6 +444,8 @@ kinds! {
             number(("variety", "Variety", ""), 0.5, (0., 1.), "How different they are. Most get small, slow and short-lived, few large and fast, and they fly in uneven jets."),
             number(("trail", "Trail", "s"), 0., (0., 60.), "How long its trail stays."),
             number(("bounce", "Bounce", ""), 0.3, (0., 1.), "How much speed is left after it hits something."),
+            number(("splits", "Splits", ""), 0., (0., 1.), "How many burst into smaller ones on their way, so that they branch. Until then there are fewer to see."),
+            number(("carry", "Carry", "1/s"), 4., (0., 1e3), "How strongly the smoke or fire linked to Wind takes it along."),
             curve(("size_over_life", "Size over life"), Preset::High, "How large it is from its start to its end, as a share of its size."),
             curve(("light_over_life", "Light over life"), Preset::High, "How bright it is from its start to its end."),
         ],

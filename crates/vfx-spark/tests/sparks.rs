@@ -322,3 +322,108 @@ fn varied_sparks_live_no_longer_than_they_may() {
     assert!(lives.iter().all(|l| *l > 0. && *l <= 2.));
     assert!(lives.iter().any(|l| *l < 0.5) && lives.iter().any(|l| *l > 1.5));
 }
+
+/// Trails that bend go where the particle was.
+#[test]
+fn particles_remember_their_way() {
+    let (mut e, [_, source, sparks]) = effect("Ball", 600., 5.);
+    set(&mut e, source, &[("speed", 3.)]);
+    set(&mut e, sparks, &[("trail", 0.5)]);
+    let force = e.add(Kind::Push, "Gravity").unwrap();
+    e.connect((force, "force"), (sparks, "forces")).unwrap();
+    let plan = Plan::new(&e);
+    let mut sparks = Sparks::new(&GPU);
+    sparks.prepare(&plan);
+    // Places of the first ones after every step.
+    let mut was: Vec<Vec<Vec3>> = vec![];
+    for _ in 0..70 {
+        sparks.step(&plan);
+        was.push(read(&sparks).iter().take(8).map(|s| s.place).collect());
+    }
+    let points = sparks.points().next().unwrap();
+    let path = points.path.unwrap();
+    assert!(path.apart * (path.rows - 2) as f32 >= 0.5);
+    let places = GPU.read(&path.data).unwrap();
+    for i in 0..8 {
+        for back in 0..path.rows {
+            let ago = path.since + back as f32 * path.apart;
+            let then = 69 - (ago / STEP).round() as usize;
+            let row = (path.newest + path.rows - back) % path.rows;
+            let at = ((i * path.rows + row) * 3) as usize;
+            let place = [0, 1, 2].map(|k| f32::from_bits(places[at + k]));
+            let there = was[then][i as usize];
+            assert!(there.distance(place.into()) < 1e-5, "{i} {back}");
+        }
+    }
+    // A short one is a straight line.
+    let (mut e, [_, _, sparks]) = effect("Ball", 600., 5.);
+    set(&mut e, sparks, &[("trail", 0.05)]);
+    assert_eq!(Plan::new(&e).particles[0].rows, 0);
+}
+#[test]
+fn some_sparks_burst_into_smaller_ones() {
+    let (mut e, [_, source, sparks]) = effect("Ball", 60_000., 4.);
+    set(&mut e, source, &[("speed", 5.)]);
+    set(&mut e, sparks, &[("splits", 1.), ("variety", 0.6)]);
+    let seen = |all: &[Spark]| all.iter().filter(|s| s.life > 0.).count();
+    // A thousand start in a step, eight in a family.
+    let young = play(&e, 5);
+    assert!(seen(&young) < young.len() / 6, "{}", seen(&young));
+    // Those that wait are exactly where the first one is.
+    let mut together = 0;
+    for pair in young.windows(2).filter(|p| p[1].life < 0.) {
+        assert_eq!(pair[0].place, pair[1].place);
+        together += 1;
+    }
+    assert!(together > young.len() / 2);
+    let old = play(&e, 220);
+    assert!(
+        seen(&old) > old.len() / 3,
+        "{} of {}",
+        seen(&old),
+        old.len()
+    );
+    assert!(
+        old.iter()
+            .all(|s| s.life.abs() <= 4. && s.place.is_finite())
+    );
+}
+#[test]
+fn wind_takes_them_along() {
+    let (mut e, [_, _, sparks]) = effect("Ball", 6000., 5.);
+    set(&mut e, sparks, &[("carry", 20.)]);
+    let gas = e.add(Kind::Gas, "Gas").unwrap();
+    e.connect((gas, "volume"), (sparks, "wind")).unwrap();
+    let plan = Plan::new(&e);
+    let none = wgpu::BufferUsages::empty();
+    // Cells of half a metre around the middle, all in one block, flow with 2 m/s along X.
+    let mut map = vec![0; 64 * 64 * 64];
+    map[32 + 64 * (32 + 64 * 32)] = 1;
+    let two = 0x4000_u32;
+    let wind = vfx_gpu::Volume {
+        map: GPU.upload("map", &map, none),
+        places: GPU.buffer("places", 1, none),
+        matter: GPU.buffer("matter", 1024, none),
+        flow: GPU.upload("flow", &[two, 0].repeat(512), none),
+        groups: (GPU.buffer("groups", 3, none), 0),
+        blocks: 1,
+        cell: 0.5,
+        origin: [-130.; 3],
+        smoke: vec![],
+        fire: vec![],
+    };
+    let mut sparks = Sparks::new(&GPU);
+    sparks.prepare(&plan);
+    for _ in 0..30 {
+        sparks.step_in(&plan, &[(gas, wind.clone())]);
+    }
+    let all = read(&sparks);
+    let old: Vec<_> = all
+        .iter()
+        .filter(|s| s.age > 0.4 && s.place.x < 1.)
+        .collect();
+    assert!(old.len() > 50);
+    for s in old {
+        assert!(s.speed.distance(Vec3::X * 2.) < 0.05, "{}", s.speed);
+    }
+}

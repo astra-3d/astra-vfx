@@ -266,12 +266,20 @@ impl Solvers {
     /// it takes as long as it takes.
     pub fn go(&mut self, plan: &Arc<Plan>, to: Moment, playing: bool, exact: bool) -> Results {
         let edited = self.plan.as_ref().is_none_or(|p| !Arc::ptr_eq(p, plan));
+        // Particles that the wind of a gas takes along need it as it was in every step.
+        let is_gas = |id| plan.gas.iter().any(|g| Some(g.id) == id);
+        let rides = plan.particles.iter().any(|r| is_gas(r.wind));
         // While it plays, smoke goes on as the edit says. When it stands still, one wants to see
         // what the edit would have led to.
         let again = edited && (!self.flow.prepare(plan) || !playing);
         if again || to.run != self.smoke || to.step < self.flow.next() {
             self.flow.restart();
             self.smoke = to.run;
+            if rides {
+                self.sparks.prepare(plan);
+                self.sparks.restart();
+                self.run = to.run;
+            }
         }
         self.flow.skip(to.step);
         let due = to.step - self.flow.next();
@@ -282,11 +290,15 @@ impl Solvers {
         }
         // Where smoke comes from sparks or lightning, these wait for it.
         let mut feeds = plan.frame(0).gas.into_iter().flat_map(|g| g.feeds);
-        let step = if feeds.any(|f| !f.from.is_empty()) {
+        let step = if rides || feeds.any(|f| !f.from.is_empty()) {
             let end = self.flow.next() + due;
             let mut edited = edited;
             for step in self.flow.next() + 1..=end {
-                self.others(plan, Moment { step, ..to }, edited);
+                if rides {
+                    self.ride(plan, step, edited);
+                } else {
+                    self.others(plan, Moment { step, ..to }, edited);
+                }
                 edited = false;
                 let points = plan.particles.iter().map(|r| r.id);
                 let points = points.zip(self.sparks.points().map(Given::Points));
@@ -296,7 +308,11 @@ impl Solvers {
                 let _span = self.gpu.span("smoke and fire");
                 self.flow.step_with(plan, &given);
             }
-            self.others(plan, Moment { step: end, ..to }, edited);
+            if rides {
+                self.ride(plan, end, edited);
+            } else {
+                self.others(plan, Moment { step: end, ..to }, edited);
+            }
             end
         } else {
             {
@@ -324,6 +340,22 @@ impl Solvers {
     pub fn cells(&self) -> Result<u32, String> {
         let blocks = self.flow.filled().map_err(|e| e.to_string())?;
         Ok(blocks.iter().map(|[there, _]| there * 512).sum())
+    }
+    /// Brings them there step by step, in the wind of the gases. These are one step behind.
+    fn ride(&mut self, plan: &Plan, step: u32, edited: bool) {
+        if edited {
+            self.sparks.prepare(plan);
+        }
+        {
+            let _span = self.gpu.span("particles");
+            let ids = plan.gas.iter().map(|g| g.id);
+            while self.sparks.next() < step {
+                let winds: Vec<_> = ids.clone().zip(self.flow.volumes()).collect();
+                self.sparks.step_in(plan, &winds);
+            }
+        }
+        let _span = self.gpu.span("lightning");
+        self.bolts.go(plan, step);
     }
     /// Brings sparks and lightning to a moment.
     fn others(&mut self, plan: &Plan, to: Moment, edited: bool) {

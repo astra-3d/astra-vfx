@@ -73,6 +73,7 @@ fn all(
         moment: 0,
         trail: 0.5,
         colors: vec![[1.; 4]; 64],
+        path: None,
     });
     let lines = (!pieces.is_empty()).then(|| Lines {
         data: gpu.upload("lines", &bits(pieces), none),
@@ -90,6 +91,7 @@ fn all(
             map: gpu.upload("map", &map, none),
             places: gpu.upload("places", &[place as u32], none),
             matter: gpu.upload("matter", &cell.repeat(512), none),
+            flow: gpu.buffer("flow", 1024, none),
             groups: (groups, 0),
             blocks: 1,
             cell: 1.,

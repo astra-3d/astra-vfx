@@ -12,6 +12,14 @@ struct Look {
     variety: f32,
     // Changes with every step.
     moment: u32,
+    // Of the path of each: how many places, which is the newest, how many seconds ago that
+    // was, and how many lie between two. No places where trails are straight.
+    rows: u32,
+    newest: u32,
+    since: f32,
+    apart: f32,
+    gap_a: u32,
+    gap_b: u32,
     colors: array<vec4<f32>, 64>,
 }
 // A straight part of a line.
@@ -70,6 +78,105 @@ fn comes_through(place: vec3<f32>, at: vec2<f32>) -> f32 {
     return share;
 }
 
+struct Shine {
+    // How bright, and half how thick in pixels.
+    light: vec3<f32>,
+    radius: f32,
+}
+// How a particle shines that is so far away.
+fn shine(s: Spark, number: u32, far: f32, scale: f32) -> Shine {
+    let left = 1. - max(s.age, 0.) / s.life;
+    let color = look.colors[u32(clamp(left, 0., 1.) * 63. + 0.5)];
+    // What is smaller than a pixel gets darker instead, or it would flicker.
+    let real = look.size * weight(number, look.variety) * color.a * 0.5 / far * scale;
+    let radius = max(real, 0.75);
+    let share = real / radius;
+    // They flicker as they burn, the more the closer they are to their end.
+    let shake = weight(number ^ (look.moment >> 1u) * 0x2545f491u, 1.) - 0.8;
+    let flicker = max(1. + shake * look.variety * (1.2 - left), 0.1);
+    // The last ones do not vanish at once.
+    return Shine(color.rgb * share * share * min(left * 8., 1.) * flicker * 9., radius);
+}
+
+@group(0) @binding(5) var<storage, read> path: array<f32>;
+fn place_in(spark: u32, back: u32) -> vec3<f32> {
+    let row = (look.newest + look.rows - back) % look.rows;
+    let at = (spark * look.rows + row) * 3u;
+    return vec3(path[at], path[at + 1u], path[at + 2u]);
+}
+// One piece of a trail that bends. The first goes from the particle to its newest place.
+@vertex
+fn path_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Bend {
+    let pieces = look.rows - 1u;
+    let number = look.first + n / pieces;
+    let piece = n % pieces;
+    let spark = number & look.mask;
+    let s = sparks[spark];
+    let nowhere = Bend(vec4(0., 0., 2., 1.), vec3(0.), vec3(0.), 0.);
+    if s.age >= s.life {
+        return nowhere;
+    }
+    // Seconds ago, at both ends.
+    var begin = 0.;
+    var from_ = s.place;
+    if piece > 0u {
+        begin = look.since + f32(piece - 1u) * look.apart;
+        from_ = place_in(spark, piece - 1u);
+    }
+    let end = look.since + f32(piece) * look.apart;
+    var to = place_in(spark, piece);
+    let long_ago = min(look.trail, max(s.age, 0.));
+    if begin >= long_ago || end <= begin {
+        return nowhere;
+    }
+    // The oldest piece is cut off where the trail ends.
+    let share = min((long_ago - begin) / (end - begin), 1.);
+    to = mix(from_, to, share);
+    let near = look.forward.w * 1e-3;
+    var a = seen(from_);
+    var b = seen(to);
+    if max(a.z, b.z) <= near {
+        return nowhere;
+    }
+    a = cut(a, b, near);
+    b = cut(b, a, near);
+    let scale = look.up.w / look.position.w;
+    let p = a.xy / a.z * scale;
+    let q = b.xy / b.z * scale;
+    let shine = shine(s, number, (a.z + b.z) * 0.5, scale);
+    let back = p - q;
+    let far = length(back);
+    if far < 1e-3 {
+        return nowhere;
+    }
+    let along = back / far;
+    let across = vec2(-along.y, along.x);
+    let long = far / shine.radius;
+    let spot = vec2(select(2., -long - 2., i >= 2u), f32(i & 1u) * 4. - 2.);
+    let at = p + (along * spot.x + across * spot.y) * shine.radius;
+    let wide = vec2(look.position.w / look.right.w, 1.);
+    let shown = comes_through(s.place, p * wide / look.up.w);
+    // It gets darker to its end, and a fast one leaves less light at every place.
+    let ago = mix(begin, begin + (end - begin) * share, clamp(-spot.x / max(long, 1e-3), 0., 1.));
+    let left = max(1. - ago / look.trail, 0.);
+    let whole_ = length(s.speed) * look.trail / a.z * scale / shine.radius;
+    let light = shine.light * shown * left * left / (1. + min(whole_, 40.) * 0.12);
+    // The very end fades out, and the first begins at once.
+    return Bend(vec4(at * wide / look.up.w, 0., 1.), light, vec3(spot, f32(piece)), long);
+}
+struct Bend {
+    @builtin(position) at: vec4<f32>,
+    @location(0) light: vec3<f32>,
+    @location(1) spot: vec3<f32>,
+    @location(2) @interpolate(flat) long: f32,
+}
+@fragment
+fn path_fragment(in: Bend) -> @location(0) vec4<f32> {
+    let along = smoothstep(-2., 2., in.spot.x + in.long) - smoothstep(-2., 2., in.spot.x);
+    let edge = max(1. - in.spot.y * in.spot.y * 0.25, 0.);
+    return vec4(in.light * along * edge * edge * edge, 0.);
+}
+
 @vertex
 fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Streak {
     let number = look.first + n;
@@ -80,7 +187,8 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     }
     let near = look.forward.w * 1e-3;
     let head = seen(s.place);
-    var tail = seen(s.place - s.speed * min(look.trail, max(s.age, 0.)));
+    let trail = select(look.trail, 0., look.rows > 0u);
+    var tail = seen(s.place - s.speed * min(trail, max(s.age, 0.)));
     if head.z <= near {
         return nowhere;
     }
@@ -91,12 +199,8 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     let scale = look.up.w / look.position.w;
     let p = head.xy / head.z * scale;
     let q = tail.xy / tail.z * scale;
-    let left = 1. - max(s.age, 0.) / s.life;
-    let color = look.colors[u32(clamp(left, 0., 1.) * 63. + 0.5)];
-    // What is smaller than a pixel gets darker instead, or it would flicker.
-    let real = look.size * weight(number, look.variety) * color.a * 0.5 / head.z * scale;
-    let radius = max(real, 0.75);
-    let share = real / radius;
+    let shine = shine(s, number, head.z, scale);
+    let radius = shine.radius;
     let back = p - q;
     let far = length(back);
     let along = select(vec2(1., 0.), back / max(far, 1e-6), far > 1e-4);
@@ -105,11 +209,12 @@ fn streak_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32)
     // Light has faded away at two radii.
     let spot = vec2(select(2., -long - 2., i >= 2u), f32(i & 1u) * 4. - 2.);
     let at = p + (along * spot.x + across * spot.y) * radius;
-    // The last ones do not vanish at once.
-    // They flicker as they burn, the more the closer they are to their end.
-    let shake = weight(number ^ (look.moment >> 1u) * 0x2545f491u, 1.) - 0.8;
-    let flicker = max(1. + shake * look.variety * (1.2 - left), 0.1);
-    let light = color.rgb * share * share * min(left * 8., 1.) * flicker * 9. / (1. + long * 0.12);
+    // Where the trail is drawn on its own, its light is spread over it all the same.
+    var spread = long;
+    if look.rows > 0u {
+        spread = min(length(s.speed) * look.trail / head.z * scale / radius, 40.);
+    }
+    let light = shine.light / (1. + spread * 0.12);
     let wide = vec2(look.position.w / look.right.w, 1.);
     let shown = light * comes_through(s.place, p * wide / look.up.w);
     return Streak(vec4(at * wide / look.up.w, 0., 1.), shown, spot, long);

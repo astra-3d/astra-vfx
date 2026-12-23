@@ -142,6 +142,7 @@ impl Flow {
                 map: half.map.clone(),
                 places: half.places.clone(),
                 matter: half.matter.clone(),
+                flow: half.flow.clone(),
                 groups: (half.groups.clone(), EIGHTH),
                 blocks: pool.room.blocks,
                 cell: pool.room.cell,

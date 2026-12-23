@@ -7,6 +7,8 @@ use crate::{Body, Bolt, Force, Gas, GasRoom, Light, Push, Strike};
 
 /// Seconds from one step to the next.
 pub const STEP: f32 = 1. / 60.;
+/// The most places that the particles of one node remember, which take 96 MB.
+const MOST_PLACES: u32 = 1 << 23;
 /// The most particles that one node may have. Those that are the oldest go first.
 pub const MOST_PARTICLES: u32 = 1 << 22;
 /// How far to look for the most particles where an effect has no end.
@@ -52,6 +54,10 @@ pub struct Particles {
     pub trail: f32,
     /// The share of speed that is left when they hit something.
     pub bounce: f32,
+    /// The share that bursts into smaller ones on its way.
+    pub splits: f32,
+    /// How strongly the wind takes them along, as a rate.
+    pub carry: f32,
 }
 
 /// Everything that is done in one step.
@@ -76,6 +82,12 @@ pub struct Room {
     pub capacity: u32,
     /// Its colours as linear light and the share of its size, from death to birth.
     pub colors: Vec<[f32; 4]>,
+    /// The *Gas* node whose flow takes them along.
+    pub wind: Option<NodeId>,
+    /// How many places each remembers for its trail, or 0 where that is a straight line.
+    pub rows: u32,
+    /// How many steps lie between two of them.
+    pub apart: u32,
 }
 
 /// An effect that is ready to play.
@@ -125,12 +137,20 @@ impl Plan {
         }
         plan.particles = rooms
             .into_iter()
-            .map(|(node, window)| Room {
-                id: node.id(),
-                capacity: (window.most.min(u64::from(MOST_PARTICLES)) as u32)
+            .map(|(node, window)| {
+                let capacity = (window.most.min(u64::from(MOST_PARTICLES)) as u32)
                     .max(256)
-                    .next_power_of_two(),
-                colors: colors(effect, node, "size_over_life"),
+                    .next_power_of_two();
+                let trail = Numbers::at(effect, 0.).get(node.id(), "trail");
+                let [rows, apart] = rows(capacity, trail.unwrap_or_default());
+                Room {
+                    id: node.id(),
+                    capacity,
+                    colors: colors(effect, node, "size_over_life"),
+                    wind: linked(effect, node.id(), "wind").map(Node::id).next(),
+                    rows,
+                    apart,
+                }
             })
             .collect();
         plan
@@ -172,6 +192,8 @@ impl Plan {
                 variety: number("variety"),
                 trail: number("trail"),
                 bounce: number("bounce"),
+                splits: number("splits"),
+                carry: number("carry"),
             }
         });
         Frame {
@@ -232,6 +254,20 @@ impl Plan {
             .filter_map(|n| Some((n.id(), Body::new(n, &numbers)?)))
             .collect()
     }
+}
+
+/// How many places each particle remembers for a trail so long, and the steps between two.
+fn rows(capacity: u32, trail: f32) -> [u32; 2] {
+    let steps = trail / STEP;
+    // A tenth of a second bends too little to be seen, and there is an end to the memory.
+    let most = (MOST_PLACES / capacity).min(24);
+    if steps < 6. || most < 5 {
+        return [0, 1];
+    }
+    // One more than there are pieces, as the oldest is on its way out.
+    let pieces = (steps / 2.).clamp(3., (most - 2) as f32);
+    let apart = libm::ceilf(steps / pieces).max(1.);
+    [libm::ceilf(steps / apart) as u32 + 2, apart as u32]
 }
 
 /// How many live at once, where all that start together die together.

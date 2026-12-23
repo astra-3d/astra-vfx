@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let begin = std::time::Instant::now();
             let frame = plan.frame(sparks.next());
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            sparks.record(&mut encoder, &frame, 0);
+            sparks.record(&mut encoder, &frame, &[], 0);
             gpu.queue.submit([encoder.finish()]);
             processor.push(begin.elapsed().as_secs_f64() * 1e3);
             card.extend(gpu.measured()?.passes.last().map(|p| p.ms));

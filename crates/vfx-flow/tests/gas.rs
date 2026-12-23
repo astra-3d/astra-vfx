@@ -230,6 +230,7 @@ fn smoke_comes_from_particles_and_lines() {
         moment: 0,
         trail: 0.,
         colors: vec![],
+        path: None,
     };
     // From the left to the right, and one without thickness.
     let pieces = [

@@ -19,7 +19,12 @@ pub struct Step {
     pub life: f32,
     pub bounce: f32,
     pub variety: f32,
-    pub gaps: [u32; 3],
+    pub splits: f32,
+    pub carry: f32,
+    pub size: f32,
+    /// The lowest corner of the space of the gas, and the size of its cells.
+    pub origin: [f32; 3],
+    pub cell: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

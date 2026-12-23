@@ -176,7 +176,8 @@ fn fireball() -> Effect {
             ("rate", 1500.),
             ("life", 2.2),
             ("variety", 1.),
-            ("trail", 0.045),
+            ("trail", 0.12),
+            ("splits", 0.12),
             ("bounce", 0.35),
         ],
     );
@@ -193,6 +194,7 @@ fn fireball() -> Effect {
         (gravity, "force", sparks, "forces"),
         (air, "force", sparks, "forces"),
         (ground, "shape", sparks, "colliders"),
+        (fire, "volume", sparks, "wind"),
         (draught, "force", sparks, "forces"),
         (flames, "color", fire, "fire"),
         (flames, "color", sparks, "color"),
