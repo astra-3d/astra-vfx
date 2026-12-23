@@ -66,6 +66,18 @@ pub struct Lines {
     pub colors: Vec<[f32; 4]>,
 }
 
+/// Foam on the graphics card, as solvers give it to drawing and exports.
+#[derive(Clone, Debug)]
+pub struct Foam {
+    /// As [`Points::data`]. Those as old as their life are not there.
+    pub data: wgpu::Buffer,
+    /// A word for each: a byte each for the roots of red, green and blue of the paint that it came
+    /// from, then a number by chance.
+    pub tints: wgpu::Buffer,
+    /// How many there can be.
+    pub count: u32,
+}
+
 /// The surface of a liquid on the graphics card, as solvers give it to drawing and exports.
 ///
 /// Its blocks lie as those of a [`Volume`].
@@ -98,6 +110,8 @@ pub struct Surface {
     pub count: wgpu::Buffer,
     /// 64 colours for the spray, as linear light.
     pub paints: wgpu::Buffer,
+    /// Its foam. None where nobody asks for it.
+    pub foam: Option<Foam>,
     /// The shapes that it flows around, as the shaders of the plan have them, and how many.
     pub solids: (wgpu::Buffer, u32),
     /// A word for each cell with its paint, a byte each for the roots of red, green and blue.

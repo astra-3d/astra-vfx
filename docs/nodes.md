@@ -127,6 +127,7 @@ Water, blood, slime or lava, with a surface and foam.
 | Thickness | 0 | 0 to 1 | From water at 0 over honey to something that hardly flows. |
 | Tension | 0.1 | 0 to 1 | How much the surface pulls together into drops. |
 | Splash | 0.95 | 0 to 1 | How lively it is. Less is calmer. |
+| Foam | 0.5 | 0 to 1 | How much foam comes up where liquid runs into liquid. |
 
 ### Gas
 

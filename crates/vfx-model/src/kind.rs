@@ -411,6 +411,7 @@ kinds! {
             number(("thickness", "Thickness", ""), 0., (0., 1.), "From water at 0 over honey to something that hardly flows."),
             number(("tension", "Tension", ""), 0.1, (0., 1.), "How much the surface pulls together into drops."),
             number(("splash", "Splash", ""), 0.95, (0., 1.), "How lively it is. Less is calmer."),
+            number(("foaming", "Foam", ""), 0.5, (0., 1.), "How much foam comes up where liquid runs into liquid."),
         ],
     };
     /// Smoke, fire, explosions.

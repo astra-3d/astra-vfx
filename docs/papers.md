@@ -21,7 +21,7 @@ The entries were checked against the registry of papers (Crossref) on 23 Decembe
 | Liquid | [Preserving fluid sheets with adaptively sampled anisotropic particles](https://doi.org/10.1109/TVCG.2012.87), Ando, Thürey, Tsuruno 2012 | Finding thin sheets and filling them. Not used so far |
 | Liquid | [Narrow band FLIP](https://doi.org/10.1111/cgf.12825), Ferstl and others 2016 | Particles only near the surface |
 | Surface | [Anisotropic kernels](https://doi.org/10.1145/2421636.2421641), Yu, Turk 2013; [Dual contouring](https://doi.org/10.1145/566570.566586), Ju and others 2002 | Smooth sheets instead of blobs; sharp edges |
-| Foam | [Unified spray, foam and air bubbles](https://doi.org/10.1007/s00371-012-0697-9), Ihmsen and others 2012 | Where foam starts |
+| Foam | [Unified spray, foam and air bubbles](https://doi.org/10.1007/s00371-012-0697-9), Ihmsen and others 2012 | Where foam starts, and that it falls, floats or rises |
 | Particles | [Curl-noise](https://doi.org/10.1145/1275808.1276435), Bridson and others 2007 | Swirls without a simulation |
 | Lightning | [Dielectric breakdown](https://doi.org/10.1103/physrevlett.52.1033), Niemeyer, Pietronero, Wiesmann 1984; [Visual simulation of lightning](https://doi.org/10.1145/192161.192256), Reed, Wyvill 1994; [Fast animation of lightning](https://doi.org/10.1109/tvcg.2007.38), Kim, Lin 2007 | Branches that look real, and quickly |
 | Drawing | [Spectral and decomposition tracking](https://doi.org/10.1145/3072959.3073665), Kutz and others 2017 | Smoke and fire for film |

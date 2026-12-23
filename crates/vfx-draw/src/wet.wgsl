@@ -328,3 +328,55 @@ fn ball_fragment(in: Ball) -> @location(0) vec4<f32> {
     let covers = in.share * select(0.6, 1., look.kind == 1u);
     return vec4(in.color * light * covers, covers);
 }
+
+// Foam: white flecks on the surface, with a little of the paint below them.
+struct Fleck {
+    place: vec3<f32>,
+    age: f32,
+    speed: vec3<f32>,
+    life: f32,
+}
+@group(0) @binding(15) var<storage, read> flecks: array<Fleck>;
+@group(0) @binding(16) var<storage, read> tints: array<u32>;
+@vertex
+fn foam_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Ball {
+    let s = flecks[n];
+    let to = s.place - look.position.xyz;
+    let far = dot(to, look.forward.xyz);
+    if s.age >= s.life || far < look.forward.w * 1e-3 {
+        return Ball(vec4(0., 0., -1., 1.), vec2(0.), vec3(0.), 0.);
+    }
+    let tint = unpack4x8unorm(tints[n]);
+    // They shrink as they burst.
+    let left = 1. - s.age / s.life;
+    let real = look.cell * (0.12 + 0.2 * tint.a) * min(left * 3., 1.) / far * look.up.w / look.position.w;
+    let radius = max(real, 0.7);
+    let spot = vec2(f32(i & 1u) * 2. - 1., f32(i >> 1u) * 2. - 1.);
+    let size = vec2(look.position.w / look.right.w, 1.) / look.up.w;
+    let middle = vec2(dot(to, look.right.xyz), dot(to, look.up.xyz)) / far * look.up.w / look.position.w;
+    // Foam sends all colours back, and light goes on from bubble to bubble, so it has no dark side.
+    var color = vec3(0.85);
+    if look.kind == 1u {
+        color = mix(tint.rgb * tint.rgb, color, 0.6);
+    }
+    // One look for each is enough, as there are many.
+    let there = s.place + look.sun * look.cell * 2. - look.sun_middle.xyz;
+    let seen_at = vec2(dot(there, look.sun_right.xyz), -dot(there, look.sun_up.xyz)) * look.sun_right.w;
+    let shade_at = vec2<i32>((seen_at * 0.5 + 0.5) * f32(textureDimensions(shade).x));
+    let height = dot(there, look.sun) * look.sun_right.w * 0.5 + 0.5;
+    let sunny = select(0.25, 1., textureLoad(shade, shade_at, 0) <= height);
+    let light = look.sun_color.rgb * 0.7 * sunny + look.sky_color.rgb * 2.;
+    let share = real / radius;
+    // A little nearer than it is, or the surface would hide half of each.
+    let depth = look.forward.w * 1e-3 / max(far - look.cell * 0.8, look.forward.w * 1e-3);
+    return Ball(vec4((middle + spot * radius) * size, depth, 1.), spot, color * light, share * share);
+}
+@fragment
+fn foam_fragment(in: Ball) -> @location(0) vec4<f32> {
+    let r = dot(in.spot, in.spot);
+    if r > 1. {
+        discard;
+    }
+    let covers = in.share * 0.85 * (1. - r * r);
+    return vec4(in.color * covers, covers);
+}

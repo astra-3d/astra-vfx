@@ -36,6 +36,7 @@ pub struct Wet {
     draw: wgpu::RenderPipeline,
     hide: wgpu::RenderPipeline,
     ball: wgpu::RenderPipeline,
+    foam: wgpu::RenderPipeline,
     shade: wgpu::RenderPipeline,
     catch: wgpu::RenderPipeline,
     /// What the sun sees.
@@ -60,6 +61,8 @@ pub struct Seen {
     call: wgpu::Buffer,
     /// Its spray, the same.
     spray: Option<(wgpu::BindGroup, wgpu::Buffer)>,
+    /// Its foam, and how many flecks there can be.
+    foam: Option<(wgpu::BindGroup, u32)>,
     /// Its pieces as the sun sees them, and what catches the shadow.
     shadow: Option<[wgpu::BindGroup; 2]>,
 }
@@ -136,8 +139,13 @@ impl Wet {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: if ["wet_fragment", "ball_fragment", "catch_fragment"]
-                        .contains(&fragment.map_or("", |(entry, _)| entry))
+                    count: if [
+                        "wet_fragment",
+                        "ball_fragment",
+                        "foam_fragment",
+                        "catch_fragment",
+                    ]
+                    .contains(&fragment.map_or("", |(entry, _)| entry))
                     {
                         SAMPLES
                     } else {
@@ -184,6 +192,12 @@ impl Wet {
                 &wet,
                 "ball_vertex",
                 Some(("ball_fragment", over)),
+                Some((false, Compare::Greater)),
+            ),
+            foam: pipeline(
+                &wet,
+                "foam_vertex",
+                Some(("foam_fragment", over)),
                 Some((false, Compare::Greater)),
             ),
             shade: pipeline(&wet, "shade_vertex", None, Some((true, Compare::Greater))),
@@ -282,12 +296,18 @@ impl Wet {
                 ];
                 let buffers = [&pieces[..], &[(2, &s.skin), (3, paint), (12, &s.slopes)]].concat();
                 let balls = [look, (5, &s.spray), (6, &s.count), (7, &s.paints)];
+                let foam = s.foam.as_ref().map(|f| {
+                    let buffers = [look, (15, &f.data), (16, &f.tints)];
+                    let sunny = [(13, TextureView(&self.sunny))];
+                    (bind(&self.foam, &buffers, &sunny), f.count)
+                });
                 let sunny = [(1, TextureView(&self.sunny))];
                 Seen {
                     is_clear: s.paint.is_none(),
                     surface: bind(&self.draw, &buffers, &picture),
                     call,
                     spray: Some((bind(&self.ball, &balls, &[]), s.count.clone())),
+                    foam,
                     shadow: Some([
                         bind(&self.shade, &pieces, &[]),
                         bind(&self.catch, &[look, (2, &s.solids.0)], &sunny),
@@ -299,6 +319,7 @@ impl Wet {
                     surface: bind(&self.hide, &[&pieces[..], &[(12, &s.slopes)]].concat(), &[]),
                     call,
                     spray: None,
+                    foam: None,
                     shadow: None,
                 }
             };
@@ -347,6 +368,12 @@ impl Wet {
             pass.set_pipeline(&self.ball);
             pass.set_bind_group(0, group, &[]);
             pass.draw_indirect(count, Surface::SPRAY);
+        }
+        let foams = groups.iter().filter(is_asked);
+        for (group, count) in foams.filter_map(|g| g.foam.as_ref()) {
+            pass.set_pipeline(&self.foam);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..4, 0..*count);
         }
     }
 }

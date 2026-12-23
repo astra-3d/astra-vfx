@@ -232,3 +232,47 @@ fn tension_gathers_spray() {
     println!("{alone} and {gathered} apart");
     assert!(gathered < alone * 0.6, "{gathered} and {alone}");
 }
+#[test]
+fn foam_comes_up_where_it_splashes_and_goes_away() {
+    let foam = |middle: Vec3, size: Vec3, is_asked: bool, steps: &[u32]| {
+        let (mut e, [liquid, source]) = pour(middle, size);
+        tank(&mut e, liquid);
+        if is_asked {
+            let scene = e.add(Kind::Scene, "Scene").unwrap();
+            e.connect((liquid, "foam"), (scene, "points")).unwrap();
+        }
+        let mut liquids = Liquids::new(card());
+        let mut most = Vec::new();
+        for step in 0..=*steps.last().unwrap() {
+            if step < 2 {
+                liquids.prepare(&Plan::new(&e));
+            }
+            liquids.step(&Plan::new(&e));
+            set(&mut e, source, &[("amount", 0.)]);
+            if steps.contains(&step) {
+                let words = liquids.foam(0).unwrap();
+                let flecks = words.chunks(8).map(|w| {
+                    let w: Vec<_> = w.iter().map(|w| f32::from_bits(*w)).collect();
+                    (Vec3::new(w[0], w[1], w[2]), w[3] < w[7])
+                });
+                let there: Vec<_> = flecks.filter(|f| f.1).map(|f| f.0).collect();
+                for p in &there {
+                    let inside = p.x.abs() < 0.55 && p.z.abs() < 0.55 && p.y > -0.05;
+                    assert!(inside, "foam at {p}");
+                }
+                most.push(there.len());
+            }
+        }
+        most
+    };
+    // A block that falls 1 m deep into the tank, then rests for 5 s.
+    let high = (Vec3::Y * 1.2, Vec3::new(0.5, 0.5, 0.5));
+    let splash = foam(high.0, high.1, true, &[60, 360]);
+    let calm = foam(Vec3::Y * 0.2, Vec3::new(1., 0.4, 1.), true, &[60]);
+    let unasked = foam(high.0, high.1, false, &[60]);
+    println!("{splash:?} {calm:?} {unasked:?} flecks");
+    assert!(splash[0] > 300, "{splash:?}");
+    assert!(splash[1] * 10 < splash[0], "{splash:?}");
+    assert!(calm[0] * 20 < splash[0], "{calm:?}");
+    assert_eq!(unasked, [0]);
+}

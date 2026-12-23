@@ -19,9 +19,10 @@ struct Step {
     stick: f32,
     // The pressure of tension where the surface bulges like a ball with a radius of two cells.
     pull: f32,
+    // How much foam comes up, from 0 to 1.
+    foam: f32,
     gap_a: u32,
     gap_b: u32,
-    gap_c: u32,
 }
 // Its place in cells from the corner of the space, its speed as three floats of 16 bits, and
 // its paint as the fourth. One whose x is below 0 is gone.

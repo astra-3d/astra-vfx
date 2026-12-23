@@ -6,7 +6,7 @@
 //! takes the cells around it as if all drops of one were in their middle. That is a few
 //! additions for a drop, not dozens, and the result does not depend on their order.
 
-use vfx_gpu::{Gpu, Kernel, Scan, Shader, Surface};
+use vfx_gpu::{Foam, Gpu, Kernel, Scan, Shader, Surface};
 use vfx_plan::{BODIES, FORCES, Frame, Liquid, LiquidRoom, Plan};
 use wgpu::{BindGroup, Buffer, BufferUsages as Usage, CommandEncoder, ComputePass};
 
@@ -24,6 +24,8 @@ const ROUNDS: [f32; 8] = [
 const DROP: u32 = 5;
 const CELL: u32 = 7;
 
+/// How many flecks of foam there can be. As in `foam.wgsl`.
+const FLECKS: u32 = 1 << 16;
 /// How many pieces a surface can have. Even spray has fewer than one in two cells.
 fn pieces(room: &LiquidRoom) -> u32 {
     room.blocks * (CELLS / 2)
@@ -58,6 +60,11 @@ impl Liquids {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         for half in self.pools.iter().flat_map(|p| &p.halves) {
             for buffer in [&half.map, &half.count, &half.groups] {
+                encoder.clear_buffer(buffer, 0, None);
+            }
+        }
+        for pool in &self.pools {
+            for buffer in [&pool.foam, &pool.newest] {
                 encoder.clear_buffer(buffer, 0, None);
             }
         }
@@ -134,6 +141,11 @@ impl Liquids {
                 count: half.count.clone(),
                 paint: colors.map(|_| pool.paint.clone()),
                 paints: pool.paints.clone(),
+                foam: pool.room.foam.then(|| Foam {
+                    data: pool.foam.clone(),
+                    tints: pool.tints.clone(),
+                    count: FLECKS,
+                }),
                 cell: pool.room.cell,
                 origin: pool.room.origin.into(),
             }
@@ -173,6 +185,14 @@ impl Liquids {
         words.truncate((count * DROP) as usize);
         Ok(words)
     }
+    /// Waits for the card and gives the foam of a liquid, as in [`Foam::data`]. For tests.
+    ///
+    /// # Errors
+    ///
+    /// When the card is gone.
+    pub fn foam(&self, liquid: usize) -> Result<Vec<u32>, vfx_gpu::GpuError> {
+        self.gpu.read(&self.pools[liquid].foam)
+    }
 }
 
 /// What the next part reads while it writes its own.
@@ -210,6 +230,10 @@ struct Pool {
     skins: [Buffer; 2],
     paint: Buffer,
     paints: Buffer,
+    foam: Buffer,
+    tints: Buffer,
+    /// How many flecks there ever were.
+    newest: Buffer,
     scans: [Scan; 2],
     watches: [Watch; 2],
     kernels: Kernels,
@@ -266,6 +290,8 @@ programs! {
     smooth_back: skin "smooth_" [2 map, 3 places, 7 skin_spare, 5 skin];
     net: skin "net" [2 map, 3 places, 7 skin, 5 skin_spare, 8 pieces, 10 call, 11 slopes];
     net_done: skin "net_done" [10 call];
+    drift: foam "drift" [0 head, 1 foam, 2 map, 5 before, 6 flow, 9 skin, 13 bodies, 15 forces];
+    froth: foam "froth" [0 head, 1 foam, 2 map, 3 places, 7 cells, 9 skin, 10 tints, 11 newest, 12 paint];
 }
 struct Buffers<'a> {
     head: &'a Buffer,
@@ -301,6 +327,9 @@ struct Buffers<'a> {
     skin_spare: &'a Buffer,
     paint: &'a Buffer,
     paints: &'a Buffer,
+    foam: &'a Buffer,
+    tints: &'a Buffer,
+    newest: &'a Buffer,
 }
 struct Shaders {
     drops: Shader,
@@ -309,6 +338,7 @@ struct Shaders {
     move_: Shader,
     skin: Shader,
     spray: Shader,
+    foam: Shader,
     sizes: [(&'static str, f64); 2],
     pieces: f64,
 }
@@ -338,6 +368,15 @@ impl Shaders {
             spray: shader(
                 "spray",
                 &[BODIES, include_str!("shaders/liquid/spray.wgsl")],
+            ),
+            foam: shader(
+                "foam",
+                &[
+                    BODIES,
+                    FORCES,
+                    include_str!("shaders/liquid/move.wgsl"),
+                    include_str!("shaders/liquid/foam.wgsl"),
+                ],
             ),
             pieces: pieces(room).into(),
             sizes: [("BLOCKS", room.blocks.into()), ("DROPS", room.drops.into())],
@@ -369,6 +408,9 @@ impl Shaders {
     }
     fn move_(&self, entry: &str) -> Kernel {
         self.move_.kernel(entry, &[])
+    }
+    fn foam(&self, entry: &str) -> Kernel {
+        self.foam.kernel(entry, &[])
     }
     fn spray(&self, entry: &str) -> Kernel {
         self.spray.kernel(entry, &[])
@@ -426,6 +468,9 @@ impl Pool {
             skins: [(); 2].map(|()| gpu.buffer("skin", cells, none)),
             paint: gpu.buffer("paint", cells, none),
             paints: gpu.buffer("paints", 64 * 4, Usage::UNIFORM),
+            foam: gpu.buffer("foam", FLECKS * 8, none),
+            tints: gpu.buffer("tints of foam", FLECKS, none),
+            newest: gpu.buffer("newest foam", 1, none),
             scans,
             watches: [(); 2].map(|()| Watch::new(gpu)),
             kernels: Kernels::of(&shaders, Levels::kernels(gpu, room.blocks, true)),
@@ -480,6 +525,9 @@ impl Pool {
                 skin_spare: &self.skins[1],
                 paint: &self.paint,
                 paints: &self.paints,
+                foam: &self.foam,
+                tints: &self.tints,
+                newest: &self.newest,
             };
             // There and back again.
             let rounds = self.thicken.iter().enumerate().map(|(i, k)| {
@@ -613,6 +661,11 @@ impl Pool {
             cells(pass, &k.smooth_back, &d.smooth_back);
             cells(pass, &k.net, &d.net);
             k.net_done.once(pass, &d.net_done);
+        }
+        if self.room.foam {
+            let pass = &mut gpu.compute(encoder, "foam");
+            k.drift.times(pass, &d.drift, FLECKS / 64);
+            cells(pass, &k.froth, &d.froth);
         }
         self.watches[0].record(encoder, &new.groups, 24 * 4);
         self.watches[1].record(encoder, &new.count, 4 * 4);

@@ -1,6 +1,6 @@
 //! Draws small pictures and looks at their pixels.
 use vfx_draw::{Eye, Glow, Light, Line, Shine, Shown, Stage, Target, Vec3};
-use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
+use vfx_gpu::{Foam, Gpu, Lines, Points, Surface, Volume};
 use vfx_plan::{Body, Form, PackedBody, Quat};
 
 /// One for all tests: some drivers do not survive that many are opened and closed at once.
@@ -37,6 +37,17 @@ fn liquid_and(
     sparks: &[[f32; 8]],
     fog: Option<[f32; 2]>,
     solid: Option<Body>,
+) -> Vec<[u8; 4]> {
+    liquid_with_foam(eye, lines, is_painted, light, (sparks, fog, solid), None)
+}
+/// And with one fleck of foam: its place, age, speed and life.
+fn liquid_with_foam(
+    eye: Eye,
+    lines: &[Line],
+    is_painted: bool,
+    light: Light,
+    (sparks, fog, solid): (&[[f32; 8]], Option<[f32; 2]>, Option<Body>),
+    fleck: Option<[f32; 8]>,
 ) -> Vec<[u8; 4]> {
     let gpu = card();
     let none = wgpu::BufferUsages::empty();
@@ -90,6 +101,11 @@ fn liquid_and(
                 (gpu.upload("solids", bytemuck::cast_slice(&packed), none), 1)
             },
         ),
+        foam: fleck.map(|f| Foam {
+            data: gpu.upload("foam", &f.map(f32::to_bits), none),
+            tints: gpu.upload("tints", &[0xff00_00ff], none),
+            count: 1,
+        }),
         spray: gpu.buffer("spray", 5, none),
         count: gpu.buffer("count", 11, wgpu::BufferUsages::INDIRECT),
         paints: gpu.buffer("paints", 256, wgpu::BufferUsages::UNIFORM),
@@ -536,4 +552,41 @@ fn the_edges_of_liquid_are_smooth() {
     assert!(shares.len() > 50, "{}", shares.len());
     let jumps = shares.iter().filter(|s| **s > 85).count();
     assert!(jumps * 50 < shares.len(), "{jumps} of {}", shares.len());
+}
+#[test]
+fn foam_is_white_on_paint_and_hidden_behind_it() {
+    let eye = Eye {
+        yaw: 0.,
+        pitch: 0.,
+        distance: 14.,
+        target: Vec3::ZERO,
+    };
+    let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
+    let to_eye = (eye.position() - eye.target).normalize();
+    let green = |far: Option<f32>, age: f32| {
+        let light = Light {
+            // From above, or the bright spot of the sun would be white too.
+            shine: Shine::Sun((Vec3::Y + to_eye * 0.3).normalize()),
+            color: [1.; 3],
+        };
+        let fleck = far.map(|far| {
+            let [x, y, z] = (to_eye * far).to_array();
+            [x, y, z, age, 0., 0., 0., 1.]
+        });
+        let others = (&[][..], None, None);
+        i32::from(liquid_with_foam(eye, &[], true, light, others, fleck)[middle][1])
+    };
+    let [none, before, behind, burst] = [
+        green(None, 0.),
+        green(Some(6.), 0.),
+        green(Some(-6.), 0.),
+        green(Some(6.), 1.),
+    ];
+    println!("{none}, {before} before, {behind} behind, {burst} burst");
+    // The paint is red, so only foam has much green.
+    assert!(before > none + 40, "{none} {before}");
+    assert!(
+        (behind - none).abs() < 3 && burst == none,
+        "{behind} {burst}"
+    );
 }
