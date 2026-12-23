@@ -76,12 +76,12 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 
 | | Cells | Graphics card |
 |---|---|---|
-| *Fireball*, 0.8 s | 119,000 | 4.4 ms |
-| *Fireball*, 1.7 s | 459,000 | 9.6 ms |
-| *Fireball*, 2.5 s | 971,000 | 14.0 ms |
-| *Fireball*, 3.2 s, its largest | 1,464,000 | 17.7 ms |
-| *Thunderstorm*, 2 s | 637,000 | 9.1 ms |
-| *Thunderstorm*, 4 s, its largest | 1,059,000 | 13.5 ms |
+| *Fireball*, 0.8 s | 100,000 | 4.0 ms |
+| *Fireball*, 1.7 s | 386,000 | 6.2 ms |
+| *Fireball*, 2.5 s | 783,000 | 10.0 ms |
+| *Fireball*, 3.2 s, its largest | 1,147,000 | 13.2 ms |
+| *Thunderstorm*, 2.0 s | 615,000 | 7.5 ms |
+| *Thunderstorm*, 4.0 s, its largest | 921,000 | 10.4 ms |
 | *Splash*, 0.8 s | 212,000 and 193,000 drops | 5.5 ms |
 | *Splash*, 1.5 s | 960,000 and 193,000 drops | 10.9 ms |
 | *Splash*, 2.0 s, its largest | about 1,150,000 and 193,000 drops | 13.4 ms |
@@ -89,7 +89,7 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 
 With smooth edges, *Tension* and *Foam*, which came after this table, and with lists of the cells that have work, clear water takes 7.2 ms on average and 12.9 ms at its largest, measured while a browser was open. None of the steps takes more than 16.7 ms. The target of a million drops in 14 ms has not been measured.
 
-**The end of *Fireball* is over the 16.7 ms that 60 frames a second allow**, in about 25 of its 195 steps. Most goes into drawing smoke (a third), the pressure (a quarter) and moving (a fifth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.5 ms.
+None of the steps of *Fireball* takes more than the 16.7 ms that 60 frames a second allow; the slowest took 13.9 to 16.0 ms, depending on what else used the card. Most goes into drawing smoke (a third), the pressure (a fifth) and moving (a sixth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.4 ms.
 
 ## Checked
 

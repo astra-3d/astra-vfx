@@ -9,7 +9,7 @@
 @group(0) @binding(14) var<storage, read> feeds: array<Feed>;
 
 // Free cells around what there is, for the air that it pushes away.
-const AROUND = 2;
+const AROUND = 1;
 // So that all numbers below are above 0, which means that there was nothing.
 const SHIFT = 4096;
 var<workgroup> lowest: array<atomic<i32>, 3>;
