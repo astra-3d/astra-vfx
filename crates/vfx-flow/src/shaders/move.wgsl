@@ -74,6 +74,19 @@ fn flow_between(p: vec3<f32>, axis: u32) -> f32 {
     }
     return sum;
 }
+// All axes at once, each from its own faces, as if these had come from as far as the middle.
+fn flow_plain(p: vec3<f32>) -> vec2<u32> {
+    let c = floor(p);
+    let at = cube(vec3<i32>(c));
+    var sum = vec3(0.);
+    for (var i = 0u; i < 8u; i++) {
+        if at[i] != NONE {
+            let v = flow_old[at[i]];
+            sum += vec3(unpack2x16float(v.x), unpack2x16float(v.y).x) * share(p - c, i);
+        }
+    }
+    return vec2(pack2x16float(sum.xy), pack2x16float(vec2(sum.z, 0.)));
+}
 fn axis_of(k: u32) -> vec3<i32> {
     return vec3(i32(k == 0u), i32(k == 1u), i32(k == 2u));
 }
@@ -102,6 +115,11 @@ fn flow_sharp(p: vec3<f32>, axis: u32) -> f32 {
         high = max(high, beyond);
     }
     return clamp(sum, low, high);
+}
+// Whether nobody can see it: a quarter of what counts as something in blocks.wgsl. Around smoke
+// lies more such air than smoke, and moving it may be less exact.
+fn is_clear(m: vec4<f32>) -> bool {
+    return all(m < vec4(0.005, 0.04, 0.005, 0.0075));
 }
 fn matter_sharp(p: vec3<f32>) -> vec4<f32> {
     let c = vec3<i32>(floor(p));
@@ -132,24 +150,28 @@ fn look_back(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     let at = group.x * 256u + i;
     let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
     let here = old(c);
+    pressure[at] = 0.;
+    if here != NONE {
+        pressure[at] = pressure_old[here];
+    }
     let scale = step_.dt / step_.cell;
     var v: vec3<f32>;
     for (var k = 0u; k < 3u; k++) {
         v[k] = (flow_in(here, k) + flow_in(old(c + axis_of(k)), k)) * 0.5;
     }
-    // The flow half a step ago is a better guess than the one at the end.
-    let half_way = vec3<f32>(c) + 0.5 - clamp(v * scale * 0.5, vec3(-FARTHEST), vec3(FARTHEST));
-    let far = vec3(
-        flow_between(half_way - vec3(0., 0.5, 0.5), 0u),
-        flow_between(half_way - vec3(0.5, 0., 0.5), 1u),
-        flow_between(half_way - vec3(0.5, 0.5, 0.), 2u),
-    ) * scale;
+    var far = v * scale;
+    let from_ = old(vec3<i32>(floor(vec3<f32>(c) + 0.5 - clamp(far, vec3(-FARTHEST), vec3(FARTHEST)))));
+    if !is_clear(matter_in(here)) || !is_clear(matter_in(from_)) {
+        // The flow half a step ago is a better guess than the one at the end.
+        let half_way = vec3<f32>(c) + 0.5 - clamp(far * 0.5, vec3(-FARTHEST), vec3(FARTHEST));
+        far = vec3(
+            flow_between(half_way - vec3(0., 0.5, 0.5), 0u),
+            flow_between(half_way - vec3(0.5, 0., 0.5), 1u),
+            flow_between(half_way - vec3(0.5, 0.5, 0.), 2u),
+        ) * scale;
+    }
     let kept = clamp(far, vec3(-FARTHEST), vec3(FARTHEST));
     drift[at] = vec2(pack2x16float(kept.xy), pack2x16float(vec2(kept.z, 0.)));
-    pressure[at] = 0.;
-    if here != NONE {
-        pressure[at] = pressure_old[here];
-    }
 }
 
 fn drift_in(at: u32) -> vec3<f32> {
@@ -163,6 +185,10 @@ fn move_(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
     let mine = drift_in(at);
     let m = matter_sharp(vec3<f32>(c) - mine);
     matter[at] = vec2(pack2x16float(m.xy), pack2x16float(m.zw));
+    if is_clear(m) {
+        flow[at] = flow_plain(vec3<f32>(c) - mine);
+        return;
+    }
     var v: vec3<f32>;
     for (var k = 0u; k < 3u; k++) {
         // A face lies between two cells.

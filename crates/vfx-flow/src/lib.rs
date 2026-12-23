@@ -495,6 +495,7 @@ impl Data {
                     (1, &old.map),
                     places,
                     (4, &old.flow),
+                    (5, &old.matter),
                     (8, drift),
                     (9, &old.pressure),
                     pressure,
