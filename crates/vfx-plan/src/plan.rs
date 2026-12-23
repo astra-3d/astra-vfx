@@ -435,8 +435,8 @@ mod tests {
     fn a_burst_ends_when_the_last_spark_is_gone() {
         let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
         let plan = Plan::new(&(fireball.effect)());
-        // 0.1 + 0.15 + 0.5 seconds, and the 2.5 of smoke that fades by 0.4, as sparks have 2.2.
-        assert_eq!(plan.steps, Some(195));
+        // 0.1 + 0.15 + 0.5 seconds, and the 2.2 of sparks, as smoke that fades by 0.8 has 1.25.
+        assert_eq!(plan.steps, Some(177));
         let sparks = &plan.frame(6).particles[0];
         assert!(sparks.sources[0].skin && sparks.sources[0].count > 50);
         assert_eq!(sparks.forces.len(), 3);

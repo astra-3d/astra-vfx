@@ -340,6 +340,7 @@ mod tests {
             (sheet, "rows", 2.),
             (sheet, "size", 64.),
             (gas, "cell", 0.3),
+            (gas, "air", 1.),
         ] {
             effect.set(id, key, Value::Number(value)).unwrap();
         }

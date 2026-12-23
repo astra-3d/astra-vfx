@@ -677,7 +677,7 @@ mod tests {
     /// Going back takes only the steps after one that was kept, and leads to the same.
     #[test]
     fn going_back_is_short_and_exact() {
-        for name in ["Splash", "Fireball", "Thunderstorm"] {
+        for name in ["Splash", "Fireball", "Campfire", "Thunderstorm"] {
             let example = EXAMPLES.iter().find(|e| e.name == name).unwrap();
             let plan = Arc::new(Plan::new(&(example.effect)()));
             let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a driver");

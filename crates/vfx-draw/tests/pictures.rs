@@ -188,7 +188,8 @@ fn draw(
         let place = 32 + 64 * (32 + 64 * 32);
         map[place] = 1;
         let half = |v: f32| u32::from(half_bits(v));
-        let cell = [half(smoke), half(flame) << 16];
+        // Flames are as hot as they are thick here.
+        let cell = [half(smoke) | half(flame * 2.) << 16, half(flame) << 16];
         let groups = gpu.upload("groups", &[1; 3], wgpu::BufferUsages::INDIRECT);
         Volume {
             map: gpu.upload("map", &map, none),
@@ -200,7 +201,7 @@ fn draw(
             cell: 1.,
             origin: [-260.; 3],
             smoke: vec![[0.5, 0.5, 0.5, 1.]; 64],
-            fire: vec![[1., 0.3, 0., 1.]; 64],
+            fire: vec![[0.02, 0.006, 0., 1.]; 64],
         }
     });
     let shown = Shown {

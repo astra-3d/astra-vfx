@@ -109,7 +109,7 @@ fn soak(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     let part = f32(mark) / 255. * (1. - exp(-drops.amount * step_.dt * 12.));
     let m = vec4(unpack2x16float(matter[at].x), unpack2x16float(matter[at].y));
     // As from a shape.
-    let full = max(m.xyz, vec3(1. / (1. + drops.fuel), drops.heat, drops.fuel));
+    let full = max(m.xyz, vec3(max(1. - drops.fuel, 0.), drops.heat, drops.fuel));
     let now = mix(m.xyz, full, part);
     matter[at] = vec2(pack2x16float(now.xy), pack2x16float(vec2(now.z, m.w)));
 }

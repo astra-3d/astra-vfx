@@ -142,6 +142,10 @@ Smoke, dust, fire and explosions.
 | Rise | 1 | -10 to 10 | How strongly heat rises. |
 | Swirl | 0.3 | 0 to 1 | How much small swirls are kept alive. |
 | Burn rate | 2 1/s | 0 to 100 | How quickly fuel burns. |
+| Air | 0.05 | 0 to 1 | How much air is in the fuel already. At 0 it burns only where it meets air, in tongues; at 1 all at once, as in an explosion. |
+| Flicker | 0.5 | 0 to 3 | How unevenly heat rises. This tears flames into tongues. |
+| Brightness | 1 | 0 to 100 | How brightly its fire shines. It is the same as long as the effect plays. |
+| Soot | 0.35 | 0 to 5 | How much smoke is left of what burns. |
 | Spread | 1 | 0 to 100 | How much burning gas expands. High for explosions. |
 | Fade | 0.2 1/s | 0 to 100 | How quickly smoke vanishes. |
 | Cool | 0.5 1/s | 0 to 100 | How quickly it cools down. |

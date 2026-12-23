@@ -22,6 +22,10 @@ pub struct Head {
     feeds: u32,
     forces: u32,
     colliders: u32,
+    air: f32,
+    soot: f32,
+    flicker: f32,
+    gap: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -161,6 +165,10 @@ pub fn pack(gas: &Gas, room: &GasRoom, time: f32, seed: u32) -> Packed {
         feeds: feeds.len() as u32,
         forces: forces.len() as u32,
         colliders: gas.colliders.len() as u32,
+        air: gas.air,
+        soot: gas.soot,
+        flicker: gas.flicker,
+        gap: 0,
     };
     Packed {
         head,

@@ -72,12 +72,14 @@ fn arrives(from_: vec3<f32>, way: vec3<f32>, steps: u32) -> f32 {
 }
 // What cannot be seen, however much of it there is.
 const FAINT = 0.004;
-fn hot(flame: f32) -> f32 {
-    return 1. - exp(-flame * 0.6);
-}
-// The light of fire that is so hot, where it hides all behind it.
-fn fire(h: f32) -> vec3<f32> {
-    return look.fire[u32(h * 63. + 0.5)].rgb * smoothstep(0., 0.35, h) * (0.8 + 3. * h * h);
+// How much flames hide on a metre. Thin ones can be seen through, and thick ones shine no
+// brighter than what glows.
+const VEIL = 1.5;
+// The light that flames of a heat give on a metre. As with all that glows, a little hotter is
+// far brighter.
+fn fire(flame: f32, heat: f32) -> vec3<f32> {
+    let h = 1. - exp(-heat * 0.7);
+    return look.fire[u32(h * 63. + 0.5)].rgb * flame * h * h * h * h * 450.;
 }
 struct Part {
     is_there: bool,
@@ -111,10 +113,10 @@ fn look_for(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     for (var k = 0u; k < 8u; k++) {
         let m = matter[first + (k & 1u) + ((k >> 1u) & 1u) * 8u + (k >> 2u) * 64u];
         let flame = unpack2x16float(m.y).y;
-        most = max(most, max(unpack2x16float(m.x).x, flame * 0.3));
+        let smoke = unpack2x16float(m.x);
+        most = max(most, max(smoke.x, flame * 0.3));
         if flame > 0.01 {
-            let h = hot(flame);
-            light_ += fire(h) * (1. - exp(-h * 0.7 * look.cell * DENSE));
+            light_ += fire(flame, smoke.y) * look.cell;
         }
     }
     if most > FAINT {
@@ -209,12 +211,12 @@ fn share(f: vec3<f32>, i: u32) -> f32 {
     let s = select(1. - f, f, corner(i) == vec3(1));
     return s.x * s.y * s.z;
 }
-// Smoke and flame between cells.
-fn matter_at(p: vec3<f32>) -> vec2<f32> {
+// Smoke, heat and flame between cells.
+fn matter_at(p: vec3<f32>) -> vec3<f32> {
     let from_ = floor(p - 0.5);
     let f = p - 0.5 - from_;
     let c = vec3<i32>(from_);
-    var sum = vec2(0.);
+    var sum = vec3(0.);
     if all((c & vec3(7)) < vec3(7)) {
         let first = cell_at(c);
         if first == NONE {
@@ -222,7 +224,7 @@ fn matter_at(p: vec3<f32>) -> vec2<f32> {
         }
         for (var i = 0u; i < 8u; i++) {
             let m = matter[first + (i & 1u) + ((i >> 1u) & 1u) * 8u + (i >> 2u) * 64u];
-            sum += vec2(unpack2x16float(m.x).x, unpack2x16float(m.y).y) * share(f, i);
+            sum += vec3(unpack2x16float(m.x), unpack2x16float(m.y).y) * share(f, i);
         }
         return sum;
     }
@@ -230,7 +232,7 @@ fn matter_at(p: vec3<f32>) -> vec2<f32> {
         let at = cell_at(c + corner(i));
         if at != NONE {
             let m = matter[at];
-            sum += vec2(unpack2x16float(m.x).x, unpack2x16float(m.y).y) * share(f, i);
+            sum += vec3(unpack2x16float(m.x), unpack2x16float(m.y).y) * share(f, i);
         }
     }
     return sum;
@@ -314,18 +316,19 @@ fn fog_fragment(in: Whole) -> Seen {
         }
         let here = eye + way * far;
         let m = matter_at(here);
-        if m.x + m.y > 0.002 {
-            // Soot glows while it burns, and only then reflects light.
-            let h = hot(m.y);
-            let burns = smoothstep(0., 0.35, h);
-            let passes = exp(-(m.x + h * 0.7) * long * look.cell * DENSE);
-            var sent = fire(h);
-            if burns < 1. {
+        if m.x + m.z > 0.002 {
+            let shines = fire(m.z, m.y);
+            let hides = m.x * DENSE + m.z * VEIL;
+            let passes = exp(-hides * long * look.cell);
+            var sent = shines;
+            if m.x > 0.002 {
                 let s = shade_at(here);
                 let color = look.smoke[u32(clamp(m.x, 0., 1.) * 63. + 0.5)].rgb;
                 let falls = look.sun_color.rgb * s.sun + look.sky_color.rgb * s.sky + s.glow;
-                sent += color * falls * (1. - burns);
+                sent += color * falls * m.x * DENSE;
             }
+            // Both are for a metre, and what lies before hides what lies behind.
+            sent /= hides;
             light_ += left * (1. - passes) * sent;
             let before = left;
             left *= passes;

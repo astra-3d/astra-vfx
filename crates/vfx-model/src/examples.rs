@@ -21,6 +21,10 @@ pub const EXAMPLES: &[Example] = &[
         effect: fireball,
     },
     Example {
+        name: "Campfire",
+        effect: campfire,
+    },
+    Example {
         name: "Thunderstorm",
         effect: thunderstorm,
     },
@@ -168,6 +172,13 @@ fn fireball() -> Effect {
             (1., "#fff4d0"),
         ],
     );
+    // What such fire leaves is dark, and it still glows where it breaks open.
+    let soot = b.gradient(
+        "Soot",
+        [230., 500.],
+        Blend::Even,
+        &[(0., "#38322f"), (1., "#26211f")],
+    );
     let fuel = b.node(
         Kind::Source,
         "Fuel",
@@ -190,10 +201,15 @@ fn fireball() -> Effect {
         [470., 0.],
         &[
             ("cell", 0.06),
-            ("spread", 7.),
+            ("burn", 5.),
+            ("air", 0.6),
+            ("flicker", 1.2),
+            ("bright", 0.15),
+            ("soot", 0.5),
+            ("spread", 6.),
             ("swirl", 0.3),
-            ("fade", 0.4),
-            ("cool", 1.),
+            ("fade", 0.8),
+            ("cool", 2.),
         ],
     );
     let sparks = b.node(
@@ -224,13 +240,93 @@ fn fireball() -> Effect {
         (ground, "shape", sparks, "colliders"),
         (fire, "volume", sparks, "wind"),
         (draught, "force", sparks, "forces"),
-        (flames, "color", fire, "fire"),
+        (soot, "color", fire, "smoke"),
         (flames, "color", sparks, "color"),
         (sparks, "points", glow, "points"),
         (fire, "volume", scene, "volumes"),
         (sparks, "trails", scene, "lines"),
         (glow, "light", scene, "lights"),
         (scene, "picture", sheet, "picture"),
+    ]);
+    b.0
+}
+
+/// A fire that goes on and on, with embers that fly up in its hot air.
+fn campfire() -> Effect {
+    let mut b = Build(Effect::new("Campfire"));
+    let bed = b.node(
+        Kind::Shape,
+        "Bed",
+        [0., 0.],
+        &[("width", 0.8), ("height", 0.2), ("depth", 0.8), ("y", 0.12)],
+    );
+    let ground = b.node(
+        Kind::Shape,
+        "Ground",
+        [0., 130.],
+        &[("width", 5.), ("height", 0.2), ("depth", 5.), ("y", -0.1)],
+    );
+    b.choose(ground, "form", "Box");
+    let wood = b.node(
+        Kind::Source,
+        "Wood",
+        [230., 0.],
+        &[("heat", 0.6), ("fuel", 1.5)],
+    );
+    let embers = b.node(
+        Kind::Source,
+        "Embers",
+        [230., 170.],
+        &[("speed", 0.6), ("amount", 0.5)],
+    );
+    let air = b.node(Kind::Drag, "Air", [230., 340.], &[("strength", 3.)]);
+    let glowing = b.gradient(
+        "Glowing",
+        [470., 340.],
+        Blend::Even,
+        &[(0., "#4a0c00"), (0.5, "#ff5a0a"), (1., "#ffc060")],
+    );
+    let fire = b.node(
+        Kind::Gas,
+        "Fire",
+        [470., 0.],
+        &[
+            ("cell", 0.02),
+            ("rise", 2.5),
+            ("swirl", 0.4),
+            ("burn", 5.),
+            ("air", 0.2),
+            ("flicker", 0.35),
+            ("soot", 0.01),
+            ("spread", 0.5),
+            ("fade", 1.),
+        ],
+    );
+    let sparks = b.node(
+        Kind::Particles,
+        "Sparks",
+        [700., 170.],
+        &[
+            ("rate", 45.),
+            ("life", 1.8),
+            ("variety", 1.),
+            ("size", 0.012),
+            ("trail", 0.03),
+        ],
+    );
+    let scene = b.node(Kind::Scene, "Scene", [940., 40.], &[]);
+    b.link(&[
+        (bed, "shape", wood, "shapes"),
+        (bed, "shape", embers, "shapes"),
+        (wood, "source", fire, "sources"),
+        (ground, "shape", fire, "colliders"),
+        (embers, "source", sparks, "sources"),
+        (air, "force", sparks, "forces"),
+        (glowing, "color", sparks, "color"),
+        (fire, "volume", sparks, "wind"),
+        (ground, "shape", sparks, "colliders"),
+        (fire, "volume", scene, "volumes"),
+        (sparks, "trails", scene, "lines"),
     ]);
     b.0
 }

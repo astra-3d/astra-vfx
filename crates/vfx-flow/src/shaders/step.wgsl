@@ -16,4 +16,7 @@ struct Step {
     feeds: u32,
     forces: u32,
     colliders: u32,
+    air: f32,
+    soot: f32,
+    flicker: f32,
 }

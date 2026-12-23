@@ -67,6 +67,12 @@ pub struct Gas {
     pub swirl: f32,
     /// The share of fuel that burns in a second, as a rate.
     pub burn: f32,
+    /// How much air is in the fuel already, from 0 to 1.
+    pub air: f32,
+    /// How unevenly heat rises.
+    pub flicker: f32,
+    /// How much smoke is left of what burns.
+    pub soot: f32,
     /// How much burning gas expands.
     pub spread: f32,
     /// The share of smoke that vanishes in a second, as a rate.
@@ -88,6 +94,7 @@ impl GasRoom {
             let around = boxes.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]);
             let [low, high] = around.unwrap_or([Vec3::ZERO; 2]);
             let side = (BLOCK * SPACE) as f32;
+            let bright = numbers.get(node.id(), "bright").unwrap_or(1.);
             let wanted = numbers.get(node.id(), "cell").unwrap_or(0.05);
             // At least a quarter of the space stays free for the gas to spread.
             let cell = wanted.max((high - low).max_element() / (side * 0.75));
@@ -108,10 +115,14 @@ impl GasRoom {
                 origin: corner * cell,
                 blocks: MOST_BLOCKS,
                 smoke: colors(effect, node, "smoke", |_| [0.42; 3]),
-                // Red, then orange, then nearly white.
+                // As what glows from 900 to 2200 degrees. It looks yellow and white where it is
+                // very bright.
                 fire: colors(effect, node, "fire", |heat| {
-                    [1., heat * heat * 0.75, heat * heat * heat * heat * 0.6]
-                }),
+                    [1., 0.06 + 0.42 * heat, 0.002 + 0.13 * heat * heat * heat]
+                })
+                .into_iter()
+                .map(|[r, g, b, a]| [r * bright, g * bright, b * bright, a])
+                .collect(),
             }
         });
         rooms.collect()
@@ -131,6 +142,9 @@ impl Gas {
             rise: number("rise"),
             swirl: number("swirl"),
             burn: number("burn"),
+            air: number("air"),
+            flicker: number("flicker"),
+            soot: number("soot"),
             spread: number("spread"),
             fade: number("fade"),
             cool: number("cool"),
@@ -214,7 +228,12 @@ mod tests {
         let fireball = EXAMPLES.iter().find(|e| e.name == "Fireball").unwrap();
         let plan = Plan::new(&(fireball.effect)());
         let hot = plan.gas[0].fire[63];
-        assert!(hot[0] > 0.9 && hot[2] > 0.5, "{hot:?}");
+        // As bright as is said, and more yellow than red where it is hot.
+        assert!(
+            (hot[0] - 0.15).abs() < 0.01 && hot[1] > 0.4 * hot[0],
+            "{hot:?}"
+        );
+        assert!(plan.gas[0].smoke[63][0] < 0.05);
         assert!(plan.frame(10).gas[0].feeds[0].amount > 5.);
         assert_eq!(plan.frame(100).gas[0].feeds[0].amount, 0.);
     }

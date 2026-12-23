@@ -31,6 +31,22 @@ fn bumps(p: vec3<f32>, which: u32) -> f32 {
     }
     return sum;
 }
+// Hot gas is never evenly hot, and what is hotter overtakes the rest and rolls up. The bumps
+// rise with it, large ones quickly and small ones slowly, so that they do not stand still.
+fn uneven(p: vec3<f32>) -> vec3<f32> {
+    let fast = sqrt(abs(step_.rise)) * step_.time;
+    var sum = vec3(0.);
+    var size = step_.cell * 16.;
+    var part = 1.;
+    for (var k = 0u; k < 2u; k++) {
+        // Longer than wide, as all that rises is drawn out.
+        let at = (p - vec3(0., fast * (1.6 - 0.6 * f32(k)), 0.)) / size * vec3(1., 0.5, 1.);
+        sum += (vec3(bumps(at, 5u + k), bumps(at + 17.3, 5u + k), bumps(at + 41.7, 5u + k)) - 0.5) * part;
+        size *= 0.45;
+        part *= 0.8;
+    }
+    return sum * vec3(4., 3., 4.);
+}
 // How much of a cell a source fills in this step, and how full it can get, from 0 to 1. It is
 // never even, or a cloud would be a disk and a flame a ball of glass.
 fn filled(feed: Feed, b: Body, seen_: vec3<f32>) -> vec2<f32> {
@@ -66,16 +82,20 @@ fn feed(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     for (var k = 0u; k < step_.feeds; k++) {
         let f = feeds[k];
         // Fuel cannot be seen. Smoke comes when it burns.
-        let full = vec3(1. / (1. + f.fuel), f.heat, f.fuel);
+        let full = vec3(max(1. - f.fuel, 0.), f.heat, f.fuel);
         for (var j = 0u; j < f.bodies && f.amount > 0.; j++) {
             let b = bodies[f.body + j];
             let part = filled(f, b, seen(b, p));
             m = vec4(mix(m.xyz, max(m.xyz, full * part.y), part.x), m.w);
         }
     }
-    // Nothing burns that is cold.
-    let burnt = m.z * (1. - exp(-step_.burn * step_.dt)) * smoothstep(0.05, 0.3, m.y);
-    m += vec4(0.35, 1., -1., 2.5) * burnt;
+    // Nothing burns that is cold, and where fuel is dense there is no air for it. So it burns
+    // on its skin and is eaten from there, which makes a flame narrow at its end.
+    let air = mix(exp(-3. * m.z), 1., step_.air);
+    let burnt = m.z * (1. - exp(-step_.burn * air * step_.dt)) * smoothstep(0.05, 0.3, m.y);
+    m += vec4(step_.soot, 1., -1., 2.5) * burnt;
+    // What is hot loses far more by shining than what is warm.
+    m.y /= pow(1. + 0.12 * m.y * m.y * m.y * step_.dt, 1. / 3.);
     var solid = 1e9;
     for (var k = 0u; k < step_.colliders; k++) {
         solid = min(solid, away(bodies[k], seen(bodies[k], p)));
@@ -118,7 +138,11 @@ fn push_(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
             heat = (heat + matter_in((id - 1u) * 512u + in_block(below)).y) * 0.5;
         }
     }
-    v.y += heat * step_.rise * step_.dt * 5.;
+    let up = heat * step_.rise * step_.dt * 5.;
+    v.y += up;
+    if step_.flicker > 0. && heat > 0.1 {
+        v += uneven(p) * up * step_.flicker;
+    }
     for (var k = 0u; k < step_.feeds; k++) {
         let f = feeds[k];
         for (var j = 0u; j < f.bodies && f.amount > 0. && f.speed != 0.; j++) {

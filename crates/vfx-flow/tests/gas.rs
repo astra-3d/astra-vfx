@@ -182,11 +182,16 @@ fn smoke_goes_around_what_is_in_its_way() {
 #[test]
 fn fuel_burns_only_when_hot_and_then_spreads() {
     let fuel = (Kind::Source, "fuel", 2.);
-    let cold = play(&smoke(&[fuel]).0, 30);
-    let hot = play(&smoke(&[fuel, (Kind::Source, "heat", 1.)]).0, 30);
-    let more = [fuel, (Kind::Source, "heat", 1.), (Kind::Gas, "spread", 20.)];
-    let blast = play(&smoke(&more).0, 30);
+    let heat = (Kind::Source, "heat", 1.);
+    let air = (Kind::Gas, "air", 1.);
+    let cold = play(&smoke(&[fuel, air]).0, 30);
+    let hot = play(&smoke(&[fuel, heat, air]).0, 30);
+    let blast = play(&smoke(&[fuel, heat, air, (Kind::Gas, "spread", 20.)]).0, 30);
     let flame = |s: &Seen| s.all(|_, m| m[3]);
+    // Without air in the fuel only its skin burns, so far less at once.
+    let skin = play(&smoke(&[fuel, heat, (Kind::Gas, "air", 0.)]).0, 30);
+    let [some, all] = [&skin, &hot].map(flame);
+    assert!(some > 0. && some < all * 0.5, "{some} of {all}");
     assert_eq!(flame(&cold), 0.);
     assert!(flame(&hot) > 100.);
     let size = |s: &Seen| s.all(|_, m| f32::from(u8::from(m[1] > 0.1)));

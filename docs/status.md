@@ -13,7 +13,7 @@ As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is don
   - *Timeline*: jump to any moment (at once where it has played since the last edit, else step by step from the beginning), single steps, speed, looping, and the numbers that change over time, whose start and length can be dragged.
 - **Particles** (`vfx-plan`, `vfx-spark`): start in or on shapes, fly, are moved by all five forces, hit colliders, have trails and colours, glow and flicker. *Variety* makes most of them small and short-lived and few large and fast, and lets bursts fly in uneven jets. Trails longer than a tenth of a second bend along the way that was flown. With *Splits*, some burst into up to eight smaller ones on their way. Smoke or fire linked to *Wind* takes them along. An effect with an *Envelope* starts over when it ends; others go on. An edit shows while it plays.
 - **Lightning** (`vfx-plan`, `vfx-spark`): strikes from one shape to another, feels its way, flashes and goes out flickering, with forks and twigs; the end shape and colliders stop it. It needs both a *Start* and an *End*.
-- **Smoke and fire** (`vfx-plan`, `vfx-flow`): come from shapes, particles and lightning, rise when hot, burn and expand, fade and cool, are pushed by all forces and flow around colliders. Blocks are there only where matter is. *Smoke color* and *Fire color* take gradients. An edit shows while it plays; standing still, the effect is played again up to that moment.
+- **Smoke and fire** (`vfx-plan`, `vfx-flow`): come from shapes, particles and lightning, rise when hot, burn and expand, fade and cool. Fuel burns where it meets air, so flames have a skin, tongues and an end; *Air* goes from there to an explosion, *Flicker* tears flames apart, and *Soot* and *Brightness* say what is left and how it shines. It is pushed by all forces and flow around colliders. Blocks are there only where matter is. *Smoke color* and *Fire color* take gradients. An edit shows while it plays; standing still, the effect is played again up to that moment.
 - **Liquid** (`vfx-plan`, `vfx-flow`, `vfx-draw`): comes from shapes, falls, splashes, flows around colliders, comes to rest without losing volume, and vanishes in drains. From water to slime with *Thickness*, from calm to lively with *Splash*. Clear, or painted by a gradient across its source, and paints mix. Single drops fly as spray, without cells.
 - **Light on smoke** (`vfx-plan`, `vfx-draw`): from fire, from *Light* nodes that are a sun or a lamp, and from particles and lightning linked to one. Without a sun in the effect there is a white one, with a blue sky. Smoke hides sparks and lightning behind it.
 - **The 3D view**, left of the graph: particles, lightning, smoke with its own shadows, fire, a floor and the outlines of all *Shape* nodes that are on, the selected ones in another colour. Click a shape to select it, and move, turn or size it with handles. Drag to turn, with Shift or another button to move, scroll to zoom, F or a double-click to see everything; edits leave the camera where it is. Space plays and pauses.
@@ -78,10 +78,12 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 
 | | Cells | Graphics card |
 |---|---|---|
-| *Fireball*, 0.8 s | 100,000 | 4.0 ms |
-| *Fireball*, 1.7 s | 386,000 | 6.2 ms |
-| *Fireball*, 2.5 s | 783,000 | 10.0 ms |
-| *Fireball*, 3.2 s, its largest | 1,147,000 | 13.2 ms |
+| *Fireball*, 0.77 s | 73,000 | 3.5 ms |
+| *Fireball*, 1.53 s | 270,000 | 5.4 ms |
+| *Fireball*, 2.3 s | 449,000 | 7.4 ms |
+| *Fireball*, 2.95 s | 581,000 | 8.8 ms |
+| *Campfire*, 1.0 s | 210,000 | 4.2 ms |
+| *Campfire*, 3.0 s | 953,000 | 11.0 ms |
 | *Thunderstorm*, 2.0 s | 615,000 | 7.5 ms |
 | *Thunderstorm*, 4.0 s, its largest | 921,000 | 10.4 ms |
 | *Splash*, 0.8 s | 212,000 and 193,000 drops | 5.5 ms |
@@ -91,7 +93,7 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 
 With smooth edges, *Tension* and *Foam*, which came after this table, and with lists of the cells that have work, clear water takes 7.2 ms on average and 12.9 ms at its largest, measured while a browser was open. None of the steps takes more than 16.7 ms. The target of a million drops in 14 ms has not been measured.
 
-None of the steps of *Fireball* takes more than the 16.7 ms that 60 frames a second allow; the slowest took 13.9 to 16.0 ms, depending on what else used the card. Most goes into drawing smoke (a third), the pressure (a fifth) and moving (a sixth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.4 ms.
+None of the steps of *Fireball* and *Campfire* takes more than the 16.7 ms that 60 frames a second allow; the slowest took 9.3 and 11.5 ms. Most goes into drawing smoke (a third), the pressure (a fifth) and moving (a sixth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.4 ms.
 
 ## Checked
 

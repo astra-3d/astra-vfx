@@ -358,7 +358,7 @@ fn edges(in: Whole) -> @location(0) vec4<f32> {
 fn developed(light: vec3<f32>) -> vec3<f32> {
     // Very bright colours turn white, as in a photo.
     let most = max(light.r, max(light.g, light.b));
-    let pale = mix(light, vec3(most), 0.35 * most / (most + 4.));
+    let pale = mix(light, vec3(most), 0.35 * most * most / (most * most + 60.));
     let color = 1. - exp(-pale);
     let low = color * 12.92;
     let high = 1.055 * pow(max(color, vec3(1e-6)), vec3(1. / 2.4)) - 0.055;
