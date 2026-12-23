@@ -195,6 +195,7 @@ pub fn measure(effect: &Effect, size: [u32; 2], done: &AtomicU32) -> Result<Prof
                     volumes: &r.volumes,
                     surfaces: &r.surfaces,
                     lights: &r.lights,
+                    rocks: &r.rocks,
                     stage: Some(&stage),
                 };
                 glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);

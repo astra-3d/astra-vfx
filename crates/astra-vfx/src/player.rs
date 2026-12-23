@@ -233,6 +233,8 @@ pub struct Results {
     pub volumes: Vec<Volume>,
     pub surfaces: Vec<Surface>,
     pub lights: Vec<Light>,
+    /// Shapes that are seen as rock.
+    pub rocks: Vec<vfx_plan::Body>,
     /// Whether smoke is still on its way there.
     pub is_behind: bool,
     /// Whether there is more smoke than there is room for.
@@ -378,6 +380,7 @@ impl Solvers {
         let lines: Vec<_> = self.bolts.lines().collect();
         Results {
             lights: lights(plan, step, &points, &lines),
+            rocks: plan.rocks(step),
             points,
             lines,
             volumes: self.flow.volumes().collect(),

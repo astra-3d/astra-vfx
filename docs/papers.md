@@ -19,6 +19,7 @@ The entries were checked against the registry of papers (Crossref) on 23 Decembe
 | Liquid | Constrained elastic surface nets, Gibson 1998 | A surface as pieces between corners, one corner in a cell |
 | Liquid | Mipmapping normal maps, Toksvig 2005 | Bright spots on what is rough below a pixel |
 | Liquid | Bump mapping unparametrized surfaces on the GPU, Mikkelsen 2010 *(from memory, not looked up)* | Relief on lava without coordinates on it |
+| Liquid | [Ropy pahoehoe: surface folding of a viscous fluid](https://pure.psu.edu/en/publications/ropy-pahoehoe-surface-folding-of-a-viscous-fluid/), Fink and Fletcher 1978 | Folds lie across the flow, in two sizes of about 5 to 1. Only these facts are used, not its equations |
 | Liquid | [Preserving fluid sheets with adaptively sampled anisotropic particles](https://doi.org/10.1109/TVCG.2012.87), Ando, Thürey, Tsuruno 2012 | Finding thin sheets and filling them. Not used so far |
 | Liquid | [Narrow band FLIP](https://doi.org/10.1111/cgf.12825), Ferstl and others 2016 | Particles only near the surface |
 | Surface | [Anisotropic kernels](https://doi.org/10.1145/2421636.2421641), Yu, Turk 2013; [Dual contouring](https://doi.org/10.1145/566570.566586), Ju and others 2002 | Smooth sheets instead of blobs; sharp edges |

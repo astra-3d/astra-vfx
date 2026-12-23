@@ -268,14 +268,62 @@ fn campfire() -> Effect {
         Kind::Shape,
         "Ground",
         [0., 130.],
-        &[("width", 5.), ("height", 0.2), ("depth", 5.), ("y", -0.1)],
+        &[("width", 2.9), ("height", 0.2), ("depth", 2.9), ("y", -0.1)],
     );
-    b.choose(ground, "form", "Box");
+    b.choose(ground, "form", "Cylinder");
+    b.choose(ground, "look", "Rock");
+    // Stones around it, and wood that leans together in the middle.
+    let stones = [
+        [0.72, 0.05, 0.36, 0.3, 20.],
+        [0.52, 0.5, 0.4, 0.26, 70.],
+        [0.02, 0.73, 0.34, 0.32, 10.],
+        [-0.5, 0.55, 0.42, 0.28, 130.],
+        [-0.74, 0.02, 0.36, 0.34, 50.],
+        [-0.5, -0.52, 0.4, 0.3, 160.],
+        [0.03, -0.75, 0.38, 0.26, 95.],
+        [0.54, -0.5, 0.36, 0.32, 35.],
+    ];
+    let logs = [[0., 52.], [125., 48.], [240., 55.]];
+    for (i, [x, z, width, height, turn]) in stones.into_iter().enumerate() {
+        let numbers = [
+            ("x", x),
+            ("y", 0.08),
+            ("z", z),
+            ("width", width),
+            ("height", height),
+            ("depth", 0.3),
+            ("turn_y", turn),
+        ];
+        let at = [-230., i as f32 * 100. - 100.];
+        let stone = b.node(Kind::Shape, "Stone", at, &numbers);
+        b.choose(stone, "look", "Rock");
+    }
+    for (i, [turn, lean]) in logs.into_iter().enumerate() {
+        let (sin, cos) = libm::sincosf(turn * std::f32::consts::PI / 180.);
+        let numbers = [
+            ("x", -0.2 * cos),
+            ("y", 0.24),
+            ("z", 0.2 * sin),
+            ("width", 0.11),
+            ("height", 0.75),
+            ("depth", 0.11),
+            ("turn_y", turn),
+            ("turn_z", -lean),
+        ];
+        let log = b.node(
+            Kind::Shape,
+            "Log",
+            [-460., i as f32 * 100. - 100.],
+            &numbers,
+        );
+        b.choose(log, "form", "Capsule");
+        b.choose(log, "look", "Rock");
+    }
     let wood = b.node(
         Kind::Source,
         "Wood",
         [230., 0.],
-        &[("heat", 0.6), ("fuel", 1.5)],
+        &[("heat", 0.6), ("fuel", 1.9)],
     );
     let embers = b.node(
         Kind::Source,
@@ -295,12 +343,13 @@ fn campfire() -> Effect {
         "Fire",
         [470., 0.],
         &[
-            ("cell", 0.02),
-            ("rise", 2.5),
-            ("swirl", 0.4),
-            ("burn", 5.),
+            ("cell", 0.024),
+            ("rise", 2.6),
+            ("swirl", 0.3),
+            ("burn", 5.5),
             ("air", 0.2),
-            ("flicker", 0.35),
+            ("flicker", 0.45),
+            ("bright", 2.6),
             ("soot", 0.01),
             ("spread", 0.5),
             ("fade", 1.),
@@ -343,75 +392,67 @@ fn lava() -> Effect {
         "Vent",
         [0., 0.],
         &[
-            ("width", 0.7),
-            ("height", 0.4),
-            ("depth", 0.7),
-            ("x", -1.6),
-            ("y", 1.95),
+            ("width", 0.9),
+            ("height", 0.5),
+            ("depth", 1.1),
+            ("x", -2.5),
+            ("y", 2.),
         ],
     );
     let bed = b.node(
         Kind::Shape,
-        "Bed",
+        "Slope",
         [0., 110.],
         &[
-            ("width", 4.6),
-            ("height", 0.4),
-            ("depth", 2.6),
-            ("y", 1.1),
+            ("width", 7.),
+            ("height", 1.),
+            ("depth", 5.4),
+            ("y", 0.8),
             ("turn_z", -14.),
         ],
     );
     b.choose(bed, "form", "Box");
-    let banks = [("Left Bank", 1.2, 220.), ("Right Bank", -1.2, 330.)].map(|(name, z, at)| {
+    b.choose(bed, "look", "Rock");
+    // Old lava on both sides, between which the new one winds its way: where, and how large.
+    let mounds = [
+        [-3.5, 0., 1.4, 1.7, 3.2],
+        [-2.3, 1.55, 2.2, 1.5, 1.7],
+        [-2.2, -1.5, 1.9, 1.4, 1.6],
+        [-0.8, 2.05, 1.9, 1.3, 1.6],
+        [-0.6, -1.05, 1.7, 1.2, 1.4],
+        [0.8, 1.55, 1.9, 1.3, 1.4],
+        [1., -1.6, 2., 1.5, 1.7],
+        [2.4, 1.6, 1.8, 1.2, 1.5],
+        [2.5, -1.2, 1.8, 1.2, 1.5],
+        [0.1, -2.4, 2.4, 1.7, 1.6],
+        [-0.2, 2.7, 2.8, 1.4, 1.5],
+    ];
+    let mut row = -300.;
+    let mounds = mounds.map(|[x, z, width, height, depth]: [f32; 5]| {
         let numbers = [
-            ("width", 4.6),
-            ("height", 0.6),
-            ("depth", 0.4),
-            ("y", 1.4),
+            ("x", x),
+            ("y", 1.3 - x * 0.25),
             ("z", z),
+            ("width", width),
+            ("height", height),
+            ("depth", depth),
             ("turn_z", -14.),
         ];
-        let bank = b.node(Kind::Shape, name, [0., at], &numbers);
-        b.choose(bank, "form", "Box");
-        bank
+        row += 100.;
+        let mound = b.node(Kind::Shape, "Mound", [-230., row], &numbers);
+        b.choose(mound, "look", "Rock");
+        mound
     });
-    let back = b.node(
-        Kind::Shape,
-        "Back",
-        [0., 660.],
-        &[
-            ("width", 0.4),
-            ("height", 1.2),
-            ("depth", 2.8),
-            ("x", -2.3),
-            ("y", 1.9),
-        ],
-    );
-    b.choose(back, "form", "Box");
-    let rock = b.node(
-        Kind::Shape,
-        "Rock",
-        [0., 440.],
-        &[
-            ("width", 0.7),
-            ("height", 0.9),
-            ("depth", 0.7),
-            ("x", 0.3),
-            ("y", 1.3),
-            ("z", 0.25),
-        ],
-    );
     let below = b.node(
         Kind::Shape,
         "Below",
         [0., 550.],
         &[
-            ("width", 2.),
-            ("height", 0.5),
-            ("depth", 3.),
-            ("x", 3.),
-            ("y", -0.6),
+            ("width", 1.),
+            ("height", 0.6),
+            ("depth", 5.),
+            ("x", 4.1),
+            ("y", -0.5),
         ],
     );
     b.choose(below, "form", "Box");
@@ -436,11 +477,11 @@ fn lava() -> Effect {
         [470., 0.],
         &[
             ("cell", 0.035),
-            ("thickness", 0.55),
+            ("thickness", 0.45),
             ("tension", 0.),
             ("splash", 0.2),
-            ("glow", 0.8),
-            ("cool", 1.),
+            ("glow", 1.),
+            ("cool", 0.1),
         ],
     );
     let sparks = b.node(
@@ -462,10 +503,6 @@ fn lava() -> Effect {
         (melt, "source", lava, "sources"),
         (gravity, "force", lava, "forces"),
         (bed, "shape", lava, "colliders"),
-        (banks[0], "shape", lava, "colliders"),
-        (banks[1], "shape", lava, "colliders"),
-        (rock, "shape", lava, "colliders"),
-        (back, "shape", lava, "colliders"),
         (below, "shape", lava, "drains"),
         (spatter, "source", sparks, "sources"),
         (gravity, "force", sparks, "forces"),
@@ -474,6 +511,9 @@ fn lava() -> Effect {
         (lava, "surface", scene, "surfaces"),
         (sparks, "trails", scene, "lines"),
     ]);
+    for mound in mounds {
+        b.link(&[(mound, "shape", lava, "colliders")]);
+    }
     b.0
 }
 

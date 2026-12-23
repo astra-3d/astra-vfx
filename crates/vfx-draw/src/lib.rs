@@ -10,6 +10,7 @@ mod eye;
 mod fog;
 mod glow;
 mod outline;
+mod rock;
 mod stage;
 mod wet;
 

@@ -35,22 +35,20 @@ struct Drop {
     a: u32,
     b: u32,
 }
-// What glows has two numbers from 0 to 1 instead of its paint: how hot it is in 11 bits, and in
-// five a number that it keeps, which says where its crust breaks. Rounding by chance lets it cool
-// by less than one step of 11 bits.
+// What glows has two numbers from 0 to 1 instead of its paint: how hot it is in nine bits, and in
+// seven when it came out, as a part of a turn. What came out together lies across the flow, and
+// there its crust folds. Rounding by chance lets it cool by less than one step of nine bits.
 fn melt_of(d: Drop) -> vec2<f32> {
-    return vec2(f32((d.b >> 16u) & 2047u) / 2047., f32(d.b >> 27u) / 31.);
+    return vec2(f32((d.b >> 16u) & 511u) / 511., f32(d.b >> 25u) / 128.);
 }
 fn melt_in(m: vec2<f32>, chance: f32) -> u32 {
-    let heat = u32(clamp(m.x, 0., 1.) * 2047. + chance * 0.999);
-    return (min(heat, 2047u) << 16u) | (u32(clamp(m.y, 0., 1.) * 31. + 0.5) << 27u);
+    let heat = u32(clamp(m.x, 0., 1.) * 511. + chance * 0.999);
+    return (min(heat, 511u) << 16u) | ((u32(fract(m.y) * 128. + 0.5) & 127u) << 25u);
 }
-// 0 where the crust breaks and 1 in the middle of a plate: along lines on which the number that
-// drops keep is the same, so cracks go along with the flow and are drawn out by it.
-fn plate(kept: f32) -> f32 {
-    return abs(fract(kept * PLATES) * 2. - 1.);
+// What a cell with drops in it knows of their heat.
+fn heat_in(many: u32, sum: u32) -> f32 {
+    return f32(sum & 0xffffu) / f32(max(many & 0xffffu, 1u) * 255u);
 }
-const PLATES = 3.;
 // Drops in a cell that is full.
 const FULL = 8.;
 

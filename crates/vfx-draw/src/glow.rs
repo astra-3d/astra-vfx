@@ -8,6 +8,8 @@ use crate::{Eye, Stage, Target};
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// How often the picture is halved to spread light.
 const HALVES: usize = 6;
+/// Smoke is drawn at the whole size once a pixel at half of it is larger than so many cells.
+const FINE: f32 = 1.2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -44,6 +46,8 @@ pub struct Shown<'a> {
     pub surfaces: &'a [Surface],
     /// What shines on smoke.
     pub lights: &'a [Light],
+    /// Shapes that are seen as rock.
+    pub rocks: &'a [vfx_plan::Body],
     /// What was drawn on the target before. Clear liquid bends it, and does not without.
     pub stage: Option<&'a Stage>,
 }
@@ -60,7 +64,7 @@ pub struct Glow {
     /// Liquid with smooth edges.
     edges: wgpu::RenderPipeline,
     /// Smoke before liquid, and behind it.
-    smoke: [wgpu::RenderPipeline; 2],
+    smoke_mixed: [wgpu::RenderPipeline; 2],
     /// Only made once there is smoke, as few effects need it.
     fog: Option<Fog>,
     /// The same for liquids.
@@ -69,6 +73,15 @@ pub struct Glow {
     format: wgpu::TextureFormat,
     looks: Vec<wgpu::Buffer>,
     pictures: Option<Pictures>,
+}
+/// Smoke is often drawn at half the size.
+struct Smoke {
+    /// Its light, and reading it.
+    fog: (wgpu::TextureView, wgpu::BindGroup),
+    /// Where smoke hides what is behind it.
+    hidden: wgpu::TextureView,
+    /// How near liquid and rock are.
+    near: wgpu::TextureView,
 }
 /// Everything that depends on the size of the picture.
 struct Pictures {
@@ -79,14 +92,10 @@ struct Pictures {
     down: Vec<wgpu::BindGroup>,
     up: Vec<wgpu::BindGroup>,
     develop: wgpu::BindGroup,
-    /// Smoke at half the size, and reading it.
-    fog: (wgpu::TextureView, wgpu::BindGroup),
-    /// Where smoke hides what is behind it.
-    hidden: wgpu::TextureView,
+    /// What smoke needs at the whole size and at half of it. Each is only made once it is used.
+    smoke: [Option<Smoke>; 2],
     /// The stage alone, and the light behind clear liquid. Only made once there is some.
     behind: Option<[wgpu::TextureView; 2]>,
-    /// How near liquid is, at half the size.
-    near: wgpu::TextureView,
     /// All samples of the light and of the depth of liquid, then the mean of its light.
     samples: Option<[wgpu::TextureView; 3]>,
     /// One pixel, which is never drawn on.
@@ -165,7 +174,7 @@ impl Glow {
             larger: whole("larger", LIGHT, add),
             develop: whole("develop", format, over),
             edges: whole("edges", LIGHT, None),
-            smoke: ["smoke_before", "smoke_behind"].map(|entry| whole(entry, LIGHT, over)),
+            smoke_mixed: ["smoke_before", "smoke_behind"].map(|entry| whole(entry, LIGHT, over)),
             fog: None,
             wet: None,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -219,28 +228,42 @@ impl Glow {
         });
         texture.create_view(&Default::default())
     }
+    /// Reading pictures.
+    fn read(
+        &self,
+        pipeline: &wgpu::RenderPipeline,
+        views: &[(u32, &wgpu::TextureView)],
+    ) -> wgpu::BindGroup {
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::Sampler(&self.sampler),
+        }];
+        entries.extend(views.iter().map(|(binding, view)| wgpu::BindGroupEntry {
+            binding: *binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        }));
+        self.gpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("light"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            })
+    }
+    /// What smoke needs, at the whole size or at half of it.
+    fn smoke(&self, size: [u32; 2], halved: usize) -> Smoke {
+        let [fog, hidden, near] = [(); 3].map(|()| self.picture(size, halved, LIGHT));
+        let data = self.read(&self.larger, &[(0, &fog)]);
+        Smoke {
+            fog: (fog, data),
+            hidden,
+            near,
+        }
+    }
     fn pictures(&self, size: [u32; 2]) -> Pictures {
         let picture = |i: usize| self.picture(size, i, LIGHT);
         let views: Vec<_> = (0..=HALVES).map(picture).collect();
-        let bind = |pipeline: &wgpu::RenderPipeline, views: &[(u32, &wgpu::TextureView)]| {
-            let mut entries = vec![wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(&self.sampler),
-            }];
-            entries.extend(views.iter().map(|(binding, view)| wgpu::BindGroupEntry {
-                binding: *binding,
-                resource: wgpu::BindingResource::TextureView(view),
-            }));
-            self.gpu
-                .device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("light"),
-                    layout: &pipeline.get_bind_group_layout(0),
-                    entries: &entries,
-                })
-        };
-        let fog = picture(1);
-        let fog_data = bind(&self.larger, &[(0, &fog)]);
+        let bind = |pipeline, views: &[_]| self.read(pipeline, views);
         let down = views[..HALVES].iter();
         let up = views[1..].iter();
         Pictures {
@@ -249,10 +272,8 @@ impl Glow {
             up: up.map(|v| bind(&self.larger, &[(0, v)])).collect(),
             develop: bind(&self.develop, &[(0, &views[0]), (1, &views[1])]),
             views,
-            fog: (fog, fog_data),
-            hidden: picture(1),
+            smoke: [None, None],
             behind: None,
-            near: picture(1),
             samples: None,
             nothing: picture(31),
         }
@@ -275,17 +296,20 @@ impl Glow {
             volumes,
             surfaces,
             lights,
+            rocks,
             stage,
         } = shown;
+        // Rock is drawn with liquids, as both hide each other.
+        let is_solid = !surfaces.is_empty() || !rocks.is_empty();
         let is_dark = points.iter().all(|p| p.count == 0) && lines.iter().all(|l| l.count == 0);
-        if is_dark && volumes.is_empty() && surfaces.is_empty() {
+        if is_dark && volumes.is_empty() && !is_solid {
             return;
         }
         let size = target.size.map(|v| v.max(1));
         if self.pictures.as_ref().is_none_or(|p| p.size != size) {
             self.pictures = Some(self.pictures(size));
         }
-        if !surfaces.is_empty() && self.pictures.as_ref().is_some_and(|p| p.samples.is_none()) {
+        if is_solid && self.pictures.as_ref().is_some_and(|p| p.samples.is_none()) {
             let [light, depth] = [LIGHT, DEPTH].map(|f| self.sampled(size, f, SAMPLES));
             let samples = [light, depth, self.picture(size, 0, LIGHT)];
             if let Some(p) = &mut self.pictures {
@@ -305,30 +329,38 @@ impl Glow {
                 stage.record(encoder, view);
             }
         }
+        // Where cells are smaller than the pixels of half a picture, it would show squares.
+        let pixel = 4. * Eye::SPREAD * eye.distance / size[1] as f32;
+        let is_fine = volumes.iter().any(|v| v.cell * FINE < pixel);
+        let halved = usize::from(!is_fine);
+        let is_mixed = is_solid && !(is_dark && volumes.is_empty());
+        let is_there = self.pictures.as_ref();
+        if (is_mixed || !volumes.is_empty()) && is_there.is_some_and(|p| p.smoke[halved].is_none())
+        {
+            let made = self.smoke(size, halved);
+            if let Some(p) = &mut self.pictures {
+                p.smoke[halved] = Some(made);
+            }
+        }
+        let small = size.map(|v| (v >> halved).max(1));
         let Some(pictures) = &self.pictures else {
             return;
         };
+        let seen = pictures.smoke[halved].as_ref();
         if !volumes.is_empty() {
             let fog = self.fog.get_or_insert_with(|| Fog::new(&self.gpu, LIGHT));
-            let half = size.map(|v| (v / 2).max(1));
-            fog.draw(
-                &self.gpu,
-                encoder,
-                [&pictures.fog.0, &pictures.hidden],
-                half,
-                eye,
-                shown,
-            );
+            fog.light(&self.gpu, encoder, small, eye, shown);
         }
         let mut wet = Vec::new();
-        let is_mixed = !surfaces.is_empty() && !(is_dark && volumes.is_empty());
         // Clear liquid is drawn after all that it bends, if there is anything but the stage.
-        let is_painted = surfaces.iter().any(|s| s.paint.is_some());
+        let is_painted = !rocks.is_empty() || surfaces.iter().any(|s| s.paint.is_some());
         let behind = stage.and(pictures.behind.as_ref());
         let bent = behind.filter(|_| is_painted || is_mixed);
         let bent = bent.map(|[_, light]| light);
-        if !surfaces.is_empty() {
+        if is_solid {
             let liquid = self.wet.get_or_insert_with(|| Wet::new(&self.gpu, LIGHT));
+            let fire = volumes.first().zip(self.fog.as_ref().and_then(Fog::found));
+            liquid.stand(&self.gpu, encoder, rocks, surfaces, fire);
             let behind = Behind {
                 stage: behind.map_or(&pictures.nothing, |[stage, _]| stage),
                 light: bent.unwrap_or(&pictures.nothing),
@@ -336,19 +368,26 @@ impl Glow {
             };
             wet = liquid.prepare(&self.gpu, size, eye, (surfaces, lights), Some(behind));
             liquid.shine(&self.gpu, encoder, &wet);
-            if is_mixed {
-                let half = size.map(|v| (v / 2).max(1));
-                let groups = liquid.prepare(&self.gpu, half, eye, (surfaces, lights), None);
+            if let Some(seen) = seen.filter(|_| is_mixed) {
+                let groups = liquid.prepare(&self.gpu, small, eye, (surfaces, lights), None);
                 let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-                let views = [(&pictures.near, clear)];
+                let views = [(&seen.near, clear)];
                 let mut pass = self.gpu.draw(encoder, "liquid: what it hides", views);
                 liquid.draw(&mut pass, &groups, Which::Hiding);
             }
         }
         // Without smoke or liquid nothing is hidden, and an empty picture says so.
-        let or_nothing = |is_there, view| if is_there { view } else { &pictures.nothing };
-        let hidden = or_nothing(!volumes.is_empty(), &pictures.hidden);
-        let near = or_nothing(is_mixed, &pictures.near);
+        let nothing = &pictures.nothing;
+        let near = seen.filter(|_| is_mixed).map_or(nothing, |s| &s.near);
+        let smoky = seen.filter(|_| !volumes.is_empty());
+        let hidden = smoky.map_or(nothing, |s| &s.hidden);
+        // Smoke ends at what cannot be seen through. Then all of it is before that.
+        let is_clear = surfaces.iter().any(|s| s.paint.is_none());
+        if let Some((seen, fog)) = smoky.zip(self.fog.as_ref()) {
+            let solid = if is_clear { nothing } else { near };
+            let views = [&seen.fog.0, &seen.hidden];
+            fog.draw(&self.gpu, encoder, views, solid, eye, volumes);
+        }
         // Once for what is before liquid, and once more for what clear liquid bends.
         let many = points.len() + lines.len();
         while self.looks.len() < many * 2 {
@@ -446,11 +485,11 @@ impl Glow {
         {
             // Where there is both smoke and liquid, it has to be said which is before the other.
             let smoke = |pass: &mut wgpu::RenderPass<'_>, is_behind: bool| {
-                if volumes.is_empty() {
+                let Some(seen) = smoky else {
                     return;
-                }
-                let pipeline = &self.smoke[usize::from(is_behind)];
-                let entries = [(0, &pictures.fog.0), (4, hidden), (6, near)];
+                };
+                let pipeline = &self.smoke_mixed[usize::from(is_behind)];
+                let entries = [(0, &seen.fog.0), (4, hidden), (6, near)];
                 let entries = entries.map(|(binding, view)| wgpu::BindGroupEntry {
                     binding,
                     resource: wgpu::BindingResource::TextureView(view),
@@ -496,7 +535,7 @@ impl Glow {
                     shine(&mut pass, true);
                 }
             }
-            let mean = mean.filter(|_| !wet.is_empty());
+            let mean = mean.filter(|_| is_solid);
             if let Some((view, liquid)) = mean.zip(self.wet.as_ref()) {
                 let views = [(view, clear)];
                 let mut pass = self
@@ -520,11 +559,11 @@ impl Glow {
                 pass.set_bind_group(0, &group, &[]);
                 pass.draw(0..3, 0..1);
             }
-            if is_mixed {
+            if is_mixed && is_clear {
                 smoke(&mut pass, false);
-            } else if !volumes.is_empty() {
+            } else if let Some(seen) = smoky {
                 pass.set_pipeline(&self.larger);
-                pass.set_bind_group(0, &pictures.fog.1, &[]);
+                pass.set_bind_group(0, &seen.fog.1, &[]);
                 pass.draw(0..3, 0..1);
             }
             shine(&mut pass, false);

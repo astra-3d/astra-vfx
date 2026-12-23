@@ -24,6 +24,7 @@ A simple body: where something starts, what is in the way, or where a force work
 | Turn X | 0 ° | -360 to 360 | Turns it around the X axis, before Y and Z. |
 | Turn Y | 0 ° | -360 to 360 | Turns it around the upright axis. |
 | Turn Z | 0 ° | -360 to 360 | Turns it around the Z axis, after X and Y. |
+| Look | Outline | Outline, Rock | Whether it is only a help and never in a picture, or part of the scene as dark rock. Rocks that touch melt into each other. |
 
 ### Source
 

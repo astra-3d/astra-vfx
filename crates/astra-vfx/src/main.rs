@@ -3,7 +3,7 @@
 //! ```text
 //! astra-vfx [EFFECT.avfx | --example NAME]     open a window
 //! astra-vfx … --write OUT.avfx                 write the effect to a file, no window
-//! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS] [--select NODE] [--tab NAME]
+//! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS] [--away TIMES] [--select NODE] [--tab NAME]
 //!                                              draw the window into a picture, no window
 //! astra-vfx … --sheet OUT.png                  write the frames next to each other, no window
 //! astra-vfx … --volumes OUT.vdb                write smoke and fire, one file for each frame, no window
@@ -44,7 +44,7 @@ use vfx_model::Effect;
 use vfx_model::examples::EXAMPLES;
 
 const USAGE: &str = "usage: astra-vfx [EFFECT.avfx | --example NAME]
-       [--write OUT.avfx | --sheet OUT.png | --volumes OUT.vdb | --profile [--size WxH] | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] [--tab NAME] | --frames N | --seconds N]";
+       [--write OUT.avfx | --sheet OUT.png | --volumes OUT.vdb | --profile [--size WxH] | --screenshot OUT.png [--size WxH] [--time SECONDS] [--away TIMES] [--select NODE] [--tab NAME] | --frames N | --seconds N]";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -57,6 +57,7 @@ struct Args {
     size: Option<(u32, u32)>,
     frames: Option<u64>,
     time: Option<f32>,
+    away: Option<f32>,
     seconds: Option<u64>,
     select: Option<String>,
     tab: Option<usize>,
@@ -108,6 +109,13 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 let sound = v.parse().ok().filter(|t| (0. ..=60.).contains(t));
                 found.time =
                     Some(sound.ok_or_else(|| format!("--time expects 0 to 60 seconds, got {v}"))?);
+            }
+            // How many times as far away the eye is than where it sees the whole effect.
+            "--away" => {
+                let v = value()?;
+                let sound = v.parse().ok().filter(|t| (0.1..=20.).contains(t));
+                found.away =
+                    Some(sound.ok_or_else(|| format!("--away expects 0.1 to 20, got {v}"))?);
             }
             "--frames" => {
                 let v = value()?;
@@ -173,7 +181,14 @@ fn run(args: Args) -> Result<(), String> {
         let size = args.size.unwrap_or((1600, 900));
         let time = args.time.unwrap_or(0.5);
         let tabs = [args.tab, args.lower];
-        return screenshot(effect, path, size, time, args.select.as_deref(), tabs);
+        return screenshot(
+            effect,
+            path,
+            size,
+            (time, args.away.unwrap_or(1.)),
+            args.select.as_deref(),
+            tabs,
+        );
     }
     let options = AppOptions {
         window: WindowOptions {
@@ -242,11 +257,12 @@ fn screenshot(
     effect: Effect,
     path: &Path,
     size: (u32, u32),
-    time: f32,
+    (time, away): (f32, f32),
     select: Option<&str>,
     [tab, lower]: [Option<usize>; 2],
 ) -> Result<(), String> {
     let document = Document::new(effect, None);
+    document.eye.update(|e| e.distance *= away);
     document.player.show(time);
     document.player.exact.set(true);
     if let Some(name) = select.filter(|name| !document.select_named(name)) {
@@ -281,6 +297,7 @@ mod tests {
             "--size 9",
             "--time -1",
             "--time NaN",
+            "--away 0",
             "--frames x",
             "--write",
             "--tab nothing",

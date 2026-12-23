@@ -76,24 +76,25 @@ fn cooled(p: vec3<f32>, melt: vec2<f32>) -> vec2<f32> {
     if at == NONE {
         return vec2(max(heat - step_.cool * step_.dt * heat, 0.), melt.y);
     }
+    let many = warm[at * 7u] & 0xffffu;
+    var sum = vec2(heat_in(many, warm[at * 7u + 5u]), 1.) * f32(many);
     var free = 0.;
     for (var side = 0u; side < 6u; side++) {
         let other = spot(c + axis_of(side >> 1u) * (i32(side & 1u) * 2 - 1));
-        var many = 0u;
+        var near = 0u;
         if other != NONE {
-            many = warm[other * 7u] & 0xffffu;
+            near = warm[other * 7u] & 0xffffu;
+            sum += vec2(heat_in(near, warm[other * 7u + 5u]), 1.) * f32(near);
         }
         // Drops on the side of the cell where it is open are more on the skin.
         let q = p[side >> 1u] - floor(p[side >> 1u]);
-        let near = select(1. - q, q, (side & 1u) == 1u);
-        free = max(free, clamp(1. - f32(many) / 4., 0., 1.) * near);
+        let to_it = select(1. - q, q, (side & 1u) == 1u);
+        free = max(free, clamp(1. - f32(near) / 4., 0., 1.) * to_it);
     }
-    let many = warm[at * 7u] & 0xffffu;
-    let around = f32(warm[at * 7u + 5u] & 0xffffu) / f32(max(many, 1u) * 255u);
-    // Through cracks comes what is still hot.
-    let speed = 0.15 + 2. * smoothstep(0.1, 0.6, plate(melt.y));
-    let left = heat - step_.cool * step_.dt * free * heat * (0.3 + 2. * heat * heat) * speed;
-    return vec2(clamp(mix(left, around, 1. - exp(-0.5 * step_.dt)), 0., 1.), melt.y);
+    // Where it is deep, heat comes up from below, so the middle of a stream stays open and its
+    // thin sides get solid.
+    let left = heat - step_.cool * step_.dt * free * heat * (0.3 + 2. * heat * heat);
+    return vec2(clamp(mix(left, sum.x / max(sum.y, 1.), 1. - exp(-3. * step_.dt)), 0., 1.), melt.y);
 }
 @compute @workgroup_size(64)
 fn move_(@builtin(global_invocation_id) id: vec3<u32>) {

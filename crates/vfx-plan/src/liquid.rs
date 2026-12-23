@@ -1,7 +1,7 @@
 use glam::Vec3;
 use vfx_model::{Effect, Kind, Node, NodeId, Numbers};
 
-use crate::gas::{BLOCK, Feed, SPACE, feeds, glowing};
+use crate::gas::{BLOCK, Feed, SPACE, feeds};
 use crate::plan::{bodies, linked, on};
 use crate::{Body, Force};
 
@@ -57,6 +57,11 @@ pub struct Liquid {
     pub foam: f32,
 }
 
+/// What molten rock sends out, from 600 degrees at 0 to 1200 at 1: far redder than flames.
+fn lava(heat: f32) -> [f32; 3] {
+    let h = heat * heat * heat;
+    [1., 0.008 + 0.12 * h, 0.002 + 0.02 * h * heat]
+}
 /// Whether something takes the foam of a liquid.
 fn gives_foam(effect: &Effect, id: NodeId) -> bool {
     let mut links = effect.links().iter();
@@ -87,7 +92,7 @@ impl LiquidRoom {
             let colors = (molten || gradient.is_some()).then(|| {
                 let colors = (0..64_u8).map(|i| {
                     let at = f32::from(i) / 63.;
-                    let color = gradient.as_ref().map_or_else(|| glowing(at), |g| g.at(at));
+                    let color = gradient.as_ref().map_or_else(|| lava(at), |g| g.at(at));
                     let [r, g, b] = color.map(|v| v * bright);
                     [r, g, b, 1.]
                 });

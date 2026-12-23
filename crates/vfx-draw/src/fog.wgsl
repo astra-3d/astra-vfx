@@ -274,9 +274,17 @@ struct Seen {
     // hidden, and how much is in the end.
     @location(1) hidden: vec4<f32>,
 }
-@fragment
-fn fog_fragment(in: Whole) -> Seen {
-    let slope = look.right.xyz * in.spot.x * look.right.w + look.up.xyz * in.spot.y * look.position.w;
+// One over the distance to what is solid, 0 where there is nothing. As large as this picture, or
+// a single pixel.
+@group(0) @binding(11) var solid: texture_2d<f32>;
+
+struct Ray {
+    light: vec3<f32>,
+    left: f32,
+    hidden: vec3<f32>,
+}
+fn along(spot: vec2<f32>, start: f32, nearest: f32) -> Ray {
+    let slope = look.right.xyz * spot.x * look.right.w + look.up.xyz * spot.y * look.position.w;
     let way = normalize(look.forward.xyz + slope);
     let safe = select(way, vec3(1e-6), abs(way) < vec3(1e-6));
     // In cells from the corner of the space.
@@ -285,15 +293,18 @@ fn fog_fragment(in: Whole) -> Seen {
     let b = (512. - eye) / safe;
     let near = min(a, b);
     let high = max(a, b);
-    let end = min(high.x, min(high.y, high.z));
+    var end = min(high.x, min(high.y, high.z));
+    if nearest > 0. {
+        end = min(end, 1. / (nearest * look.cell));
+    }
     var far = max(max(near.x, max(near.y, near.z)), 0.);
-    // Every pixel begins elsewhere, or there would be slices to see.
-    let start = fract(52.9829189 * fract(dot(floor(in.at.xy), vec2(0.06711056, 0.00583715))));
     let pixel = look.position.w / look.up.w;
     var light_ = vec3(0.);
     var hidden = vec3(0.);
     var left = 1.;
     var is_first = true;
+    // Where light comes from in the mean, for what is too thin to hide anything.
+    var middle = vec2(0.);
     for (var i = 0u; i < 700u && far < end && left > 0.02; i++) {
         let p = eye + way * far;
         let b_ = vec3<i32>(floor(p / 8.));
@@ -309,10 +320,13 @@ fn fog_fragment(in: Whole) -> Seen {
             is_first = true;
             continue;
         }
-        let long = clamp(far * pixel, 1.6, 4.);
+        let long = clamp(far * pixel, 1.4, 2.5);
         if is_first {
             far += long * start;
             is_first = false;
+            if far >= end {
+                break;
+            }
         }
         let here = eye + way * far;
         let m = matter_at(here);
@@ -329,7 +343,9 @@ fn fog_fragment(in: Whole) -> Seen {
             }
             // Both are for a metre, and what lies before hides what lies behind.
             sent /= hides;
-            light_ += left * (1. - passes) * sent;
+            let more = left * (1. - passes) * sent;
+            light_ += more;
+            middle += vec2(1. / (far * look.cell), 1.) * (more.r + more.g + more.b);
             let before = left;
             left *= passes;
             let marks = vec3(0.75, 0.5, 0.25);
@@ -338,5 +354,33 @@ fn fog_fragment(in: Whole) -> Seen {
         }
         far += long;
     }
-    return Seen(vec4(light_, 1. - left), vec4(hidden, 1. - left));
+    if hidden.x == 0. && middle.y > 0. {
+        hidden.x = middle.x / middle.y;
+    }
+    return Ray(light_, left, hidden);
+}
+@fragment
+fn fog_fragment(in: Whole) -> Seen {
+    // Every pixel begins elsewhere, or there would be slices to see.
+    let start = fract(52.9829189 * fract(dot(floor(in.at.xy), vec2(0.06711056, 0.00583715))));
+    let size = vec2<i32>(textureDimensions(solid));
+    let nearest = textureLoad(solid, min(vec2<i32>(in.at.xy), size - 1), 0).x;
+    // From far away many cells lie in a pixel, and one ray would hit any of them.
+    let pixel = look.position.w / look.up.w;
+    let middle = distance(look.position.xyz, look.origin + 256. * look.cell) / look.cell;
+    if middle * pixel < 1.2 {
+        let r = along(in.spot, start, nearest);
+        return Seen(vec4(r.light, 1. - r.left), vec4(r.hidden, 1. - r.left));
+    }
+    let wide = vec2(look.position.w / look.right.w, 1.) / look.up.w;
+    var seen = Seen(vec4(0.), vec4(0.));
+    for (var i = 0u; i < 4u; i++) {
+        // A square that is turned a little.
+        let d = array(vec2(-0.25, -0.75), vec2(0.75, -0.25), vec2(0.25, 0.75), vec2(-0.75, 0.25))[i];
+        let r = along(in.spot + d * wide, fract(start + f32(i) * 0.25), nearest);
+        seen.light += vec4(r.light, 1. - r.left) * 0.25;
+        seen.hidden = max(seen.hidden, vec4(r.hidden, 0.));
+    }
+    seen.hidden.w = seen.light.w;
+    return seen;
 }

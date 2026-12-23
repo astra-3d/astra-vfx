@@ -1,10 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use vfx_gpu::{Gpu, Surface};
+use vfx_gpu::{Gpu, Surface, Volume};
+use vfx_plan::Body;
 use wgpu::BufferUsages as Usage;
 
 use crate::Eye;
 use crate::fog::{Light, sun};
+use crate::rock::Rocks;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -45,6 +47,11 @@ pub struct Wet {
     looks: [Vec<wgpu::Buffer>; 2],
     /// Read where a liquid has no paint.
     clear: wgpu::Buffer,
+    /// Shapes in the scene, and how they are seen in both pictures.
+    rock: [wgpu::RenderPipeline; 2],
+    rocks: Option<Rocks>,
+    rock_looks: [wgpu::Buffer; 2],
+    rock_data: [Option<wgpu::BindGroup>; 2],
 }
 /// What clear liquid bends: the stage and the light behind it, and how to read them.
 #[derive(Clone, Copy)]
@@ -82,11 +89,16 @@ impl Wet {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             })
         };
-        let wet = shader("liquid", [include_str!("wet.wgsl"), ""]);
+        let wet = shader(
+            "liquid",
+            [include_str!("bumps.wgsl"), include_str!("wet.wgsl")],
+        );
         let catch = shader(
             "shadow of liquid",
             [vfx_plan::BODIES, include_str!("catch.wgsl")],
         );
+        let code = concat!(include_str!("bumps.wgsl"), include_str!("rock.wgsl"));
+        let rock = shader("rock", [vfx_plan::BODIES, code]);
         use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
         use wgpu::{BlendFactor, BlendOperation, CompareFunction as Compare};
         let blend = |dst_factor, operation| {
@@ -121,7 +133,7 @@ impl Wet {
                     buffers: &[],
                 },
                 primitive: wgpu::PrimitiveState {
-                    topology: if vertex == "catch_vertex" {
+                    topology: if ["catch_vertex", "rock_vertex"].contains(&vertex) {
                         TriangleList
                     } else {
                         TriangleStrip
@@ -144,6 +156,7 @@ impl Wet {
                         "ball_fragment",
                         "foam_fragment",
                         "catch_fragment",
+                        "rock_fragment",
                     ]
                     .contains(&fragment.map_or("", |(entry, _)| entry))
                     {
@@ -210,7 +223,37 @@ impl Wet {
             sunny: sunny.create_view(&Default::default()),
             looks: [Vec::new(), Vec::new()],
             clear: gpu.buffer("no paint", 1, Usage::empty()),
+            rock: [
+                pipeline(
+                    &rock,
+                    "rock_vertex",
+                    Some(("rock_fragment", None)),
+                    Some((true, Compare::Greater)),
+                ),
+                pipeline(&rock, "rock_vertex", Some(("rock_hidden", most)), None),
+            ],
+            rocks: None,
+            rock_looks: [(); 2]
+                .map(|()| gpu.buffer("look of rock", size_of::<Look>() as u32 / 4, Usage::UNIFORM)),
+            rock_data: [None, None],
         }
+    }
+    /// Uploads the shapes that are rock, and finds out how lava and fire light them.
+    pub fn stand(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        rocks: &[Body],
+        surfaces: &[Surface],
+        fire: Option<(&Volume, &wgpu::Buffer)>,
+    ) {
+        self.rock_data = [None, None];
+        if rocks.is_empty() {
+            self.rocks = None;
+            return;
+        }
+        let room = self.rocks.get_or_insert_with(|| Rocks::new(gpu));
+        room.prepare(gpu, encoder, rocks, surfaces, fire);
     }
     /// Uploads how `surfaces` are seen in a picture of so many pixels, and gives what drawing
     /// them needs, the farthest first. `behind` is a picture of what clear ones bend, or nothing
@@ -236,33 +279,63 @@ impl Wet {
             .fold(1e-3, f32::max);
         let sun_right = way.any_orthonormal_vector();
         let sun_up = way.cross(sun_right);
-        let looks = &mut self.looks[usize::from(behind.is_none())];
+        let picture = usize::from(behind.is_none());
+        let seen_as = |[x, y, z]: [f32; 3], cell, kind, solids: u32| Look {
+            position,
+            right,
+            up,
+            forward,
+            origin: [x, y, z],
+            cell,
+            sun: way.to_array(),
+            kind,
+            sun_color: [r, g * 0.94, b * 0.84, 1.],
+            sky_color: [r * 0.16, g * 0.2, b * 0.26, 1.],
+            sun_right: sun_right.extend(1. / wide).to_array(),
+            sun_up: sun_up.extend(solids as f32).to_array(),
+            sun_middle: all.extend(0.).to_array(),
+        };
+        if let Some(rocks) = &self.rocks {
+            let cell = surfaces.first().map_or(0.01, |s| s.cell);
+            let look = seen_as([0.; 3], cell, 0, 0);
+            let buffer = &self.rock_looks[picture];
+            gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
+            let mut entries = vec![
+                (0, buffer.as_entire_binding()),
+                (2, rocks.bodies.as_entire_binding()),
+                (3, rocks.head.as_entire_binding()),
+            ];
+            if behind.is_some() {
+                entries.extend([
+                    (1, wgpu::BindingResource::TextureView(&self.sunny)),
+                    (4, rocks.levels[0].as_entire_binding()),
+                    (5, rocks.levels[1].as_entire_binding()),
+                ]);
+            }
+            let entries = entries.into_iter();
+            let entries =
+                entries.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+            let data = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rock"),
+                layout: &self.rock[picture].get_bind_group_layout(0),
+                entries: &entries.collect::<Vec<_>>(),
+            });
+            self.rock_data[picture] = Some(data);
+        }
+        let looks = &mut self.looks[picture];
         while looks.len() < surfaces.len() {
             let words = size_of::<Look>() as u32 / 4;
             looks.push(gpu.buffer("look of liquid", words, Usage::UNIFORM));
         }
         let groups = surfaces.iter().zip(looks).map(|(s, buffer)| {
-            let look = Look {
-                position,
-                right,
-                up,
-                forward,
-                origin: s.origin,
-                cell: s.cell,
-                sun: way.to_array(),
-                // Without a picture of what is behind there is a single pixel.
-                kind: match (&s.paint, behind) {
-                    (Some(_), _) if s.molten => 3,
-                    (Some(_), _) => 1,
-                    (None, Some(b)) if b.stage.texture().width() > 1 => 2,
-                    _ => 0,
-                },
-                sun_color: [r, g * 0.94, b * 0.84, 1.],
-                sky_color: [r * 0.16, g * 0.2, b * 0.26, 1.],
-                sun_right: sun_right.extend(1. / wide).to_array(),
-                sun_up: sun_up.extend(s.solids.1 as f32).to_array(),
-                sun_middle: all.extend(0.).to_array(),
+            // Without a picture of what is behind there is a single pixel.
+            let kind = match (&s.paint, behind) {
+                (Some(_), _) if s.molten => 3,
+                (Some(_), _) => 1,
+                (None, Some(b)) if b.stage.texture().width() > 1 => 2,
+                _ => 0,
             };
+            let look = seen_as(s.origin, s.cell, kind, s.solids.1);
             gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
             let paint = s.paint.as_ref().unwrap_or(&self.clear);
             let bind = |pipeline: &wgpu::RenderPipeline,
@@ -321,7 +394,11 @@ impl Wet {
             } else {
                 Seen {
                     is_clear: s.paint.is_none(),
-                    surface: bind(&self.hide, &[&pieces[..], &[(12, &s.slopes)]].concat(), &[]),
+                    surface: bind(
+                        &self.hide,
+                        &[&pieces[..], &[(3, paint), (12, &s.slopes)]].concat(),
+                        &[],
+                    ),
                     call,
                     spray: None,
                     foam: None,
@@ -353,6 +430,12 @@ impl Wet {
         if let Some([_, catch]) = shadow {
             pass.set_pipeline(&self.catch);
             pass.set_bind_group(0, catch, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        let picture = usize::from(matches!(which, Which::Hiding));
+        if let Some(data) = &self.rock_data[picture] {
+            pass.set_pipeline(&self.rock[picture]);
+            pass.set_bind_group(0, data, &[]);
             pass.draw(0..3, 0..1);
         }
         let is_asked = |seen: &&Seen| !matches!(which, Which::Painted) || !seen.is_clear;

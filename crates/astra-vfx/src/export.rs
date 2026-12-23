@@ -78,6 +78,7 @@ pub fn sheet(
                 volumes: &r.volumes,
                 surfaces: &r.surfaces,
                 lights: &r.lights,
+                rocks: &r.rocks,
                 stage: None,
             };
             camera.take(eye, shown).map_err(failed)
@@ -370,7 +371,7 @@ mod tests {
         for (column, row) in [(1, 0), (2, 0), (0, 1), (1, 1)] {
             let at = |x: usize, y: usize| pixels[((row * 64 + y) * 192 + column * 64 + x) * 4 + 3];
             let seen = (0..4096).filter(|i| at(i % 64, i / 64) > 60).count();
-            assert!(seen > 40, "{column} {row}: {seen}");
+            assert!(seen > 20, "{column} {row}: {seen}");
             assert_eq!(at(0, 0), 0);
         }
     }

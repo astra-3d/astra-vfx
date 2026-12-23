@@ -65,7 +65,10 @@ fn add(at: u32, d: Drop) -> bool {
         let paint = paints[u32(clamp(unpack2x16float(d.b).y, 0., 1.) * 63. + 0.5)].rgb;
         var c = vec3<u32>(sqrt(clamp(paint, vec3(0.), vec3(1.))) * 255. + 0.5);
         if step_.is_painted == 2u {
-            c = vec3(vec2<u32>(melt_of(d) * 255. + 0.5), 0u);
+            // A turn as two numbers, as only those have a mean.
+            let melt = melt_of(d);
+            let turn = melt.y * 6.2831853;
+            c = vec3<u32>(vec3(melt.x, cos(turn) * 0.5 + 0.5, sin(turn) * 0.5 + 0.5) * 255. + 0.5);
         }
         atomicAdd(&cells[at + 5u], c.r | (c.g << 16u));
         atomicAdd(&cells[at + 6u], c.b);
@@ -77,7 +80,20 @@ fn collect(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= count[0] {
         return;
     }
-    let d = drops[id.x];
+    var d = drops[id.x];
+    if step_.is_painted == 2u && d.x >= 0. {
+        // As long as it is in its source it stays as hot as it came.
+        for (var k = 0u; k < step_.feeds; k++) {
+            let f = feeds[k];
+            for (var j = 0u; j < f.bodies && f.amount > 0.; j++) {
+                let b = bodies[f.body + j];
+                if away(b, seen(b, metres(place_of(d)))) < 0. {
+                    d.b = (d.b & 0xffffu) | melt_in(vec2(1., born(place_of(d))), 0.);
+                    drops[id.x].b = d.b;
+                }
+            }
+        }
+    }
     let c = vec3<i32>(place_of(d));
     let block = map[block_number(c >> vec3(3u))];
     if block != 0u {
@@ -121,6 +137,11 @@ fn bumps(p: vec3<f32>) -> f32 {
     }
     return sum;
 }
+// When something comes out here, as a part of a turn: one takes 0.25 seconds, a little more here
+// and less there, so that folds are not all alike.
+fn born(p: vec3<f32>) -> f32 {
+    return fract(step_.time * 4. + bumps(p / 9. + vec3(0., step_.time * 0.7, 0.)) * 2.2);
+}
 fn pour(f: Feed, b: Body, c: vec3<i32>, at: u32, there: u32, which: u32) {
     let n = u32(c.x + SPAN * (c.y + SPAN * c.z));
     let first = mix_bits(n ^ mix_bits(step_.seed + step_.turn * 977u + which));
@@ -151,9 +172,7 @@ fn pour(f: Feed, b: Body, c: vec3<i32>, at: u32, there: u32, which: u32) {
         var paint = clamp(at_.x / b.half.x * 0.5 + 0.5, 0., 1.);
         var d = Drop(p.x, p.y, p.z, pack2x16float(v.xy), pack2x16float(vec2(v.z, paint)));
         if step_.is_painted == 2u {
-            let place = p / 9. + vec3(0., step_.time * 0.8, 0.);
-            let kept = clamp((bumps(place) * 0.7 + bumps(place * 2.7) * 0.3 - 0.5) * 1.6 + 0.5, 0., 1.);
-            d.b = (d.b & 0xffffu) | melt_in(vec2(1., kept), 0.);
+            d.b = (d.b & 0xffffu) | melt_in(vec2(1., born(p)), 0.);
         }
         let slot = atomicAdd(&count_new[0], 1u);
         if slot < DROPS {

@@ -315,6 +315,7 @@ kinds! {
             number(("height", "Height", "m"), 1., (0.001, 1e4), "Its size from bottom to top."),
             number(("depth", "Depth", "m"), 1., (0.001, 1e4), "Its size from back to front."),
             X, Y, Z, TURN_X, TURN_Y, TURN_Z,
+            choice(("look", "Look"), &["Outline", "Rock"], "Whether it is only a help and never in a picture, or part of the scene as dark rock. Rocks that touch melt into each other."),
         ],
     };
     /// Where matter comes from.

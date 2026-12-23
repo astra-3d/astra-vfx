@@ -138,8 +138,13 @@ fn on_picture(to: vec3<f32>) -> vec4<f32> {
 @vertex
 fn wet_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Skin {
     let c = corner_of(pieces[n], i);
-    let to = look.origin + c.p * look.cell - look.position.xyz;
-    return Skin(on_picture(to), c.p, slope_of(c.id));
+    let up = slope_of(c.id);
+    var place = c.p;
+    if look.kind == 3u {
+        place += up * folds(melt_at(c.p), c.p).height;
+    }
+    let to = look.origin + place * look.cell - look.position.xyz;
+    return Skin(on_picture(to), c.p, up);
 }
 // The same, seen by the sun. Nearer to it is larger.
 @vertex
@@ -179,7 +184,7 @@ fn sky(way: vec3<f32>) -> vec3<f32> {
 // The light of what is so hot. A little hotter is far brighter.
 fn shines(heat: f32) -> vec3<f32> {
     let h = clamp(heat, 0., 1.);
-    return paints[u32(h * 63. + 0.5)].rgb * h * h * h * h * 6.;
+    return paints[u32(h * 63. + 0.5)].rgb * h * h * h * h * h * 5.;
 }
 fn paint_at(p: vec3<f32>) -> vec3<f32> {
     let q = p - 0.5;
@@ -223,6 +228,77 @@ fn stage_behind(p: vec3<f32>, inwards: vec3<f32>, long: f32) -> vec3<f32> {
     let light = textureSampleLevel(glow, smooth_, uv, 0.);
     return -log(1. - min(color, vec3(0.98))) * (1. - min(light.a, 1.)) + light.rgb;
 }
+// How hot it is, and a turn that says when it came out, as its cosine and sine. They are shorter
+// where drops from different times are mixed.
+fn melt_at(p: vec3<f32>) -> vec3<f32> {
+    let q = p - 0.5;
+    let c = vec3<i32>(floor(q));
+    let f = q - floor(q);
+    var sum = vec4(0.);
+    for (var i = 0u; i < 8u; i++) {
+        let k = vec3<i32>(vec3(i & 1u, (i >> 1u) & 1u, i >> 2u));
+        let at = cell_at(c + k);
+        if at != NONE {
+            let melt = unpack4x8unorm(paint[at]).rgb;
+            let s = select(1. - f, f, k == vec3(1));
+            sum += vec4(melt, 1.) * s.x * s.y * s.z * select(0., 1., any(melt > vec3(0.)));
+        }
+    }
+    let m = sum.rgb / max(sum.a, 1e-4);
+    return vec3(m.x, m.yz * 2. - 1.);
+}
+// How high the crust lies, in cells, from its folds: large ones across the flow, and on them ones
+// that are five times smaller (as Fink and Fletcher 1978 and others found on real lava). Each is
+// round above and sharp below.
+struct Folds {
+    height: f32,
+    // From 0 in a crease to 1 on a fold, for the large and the small ones.
+    large: f32,
+    small: f32,
+}
+fn folds(melt: vec3<f32>, p: vec3<f32>) -> Folds {
+    let clear = min(length(melt.yz), 1.);
+    let turn = atan2(melt.z, melt.y);
+    let large = mix(0.7, sqrt(0.5 + 0.5 * cos(turn)), clear);
+    let small = mix(0.7, sqrt(0.5 + 0.5 * cos(turn * 5. + 1.)) * 0.7 + sqrt(0.5 + 0.5 * cos(turn * 11.)) * 0.3, clear * clear);
+    // Only a crust can fold. What is hot is smooth.
+    let stiff = smoothstep(1., 0.45, melt.x);
+    return Folds((large * 0.9 + small * 0.4 - 0.9) * stiff, large, small);
+}
+fn lava(p: vec3<f32>, n: vec3<f32>, way: vec3<f32>, mirrored: f32, shadow: f32) -> vec3<f32> {
+    let melt = melt_at(p);
+    let fold = folds(melt, p);
+    let cold = 1. - melt.x;
+    // The crust begins on the folds and closes into the creases as it cools.
+    let up = fold.large * 0.45 + fold.small * 0.55;
+    let crust = smoothstep(0.75, 1.05, up + 0.1 + cold * 2.);
+    // How the height changes from pixel to pixel turns the light (after Mikkelsen 2010).
+    let right = dpdx(p);
+    let down = dpdy(p);
+    let side = cross(down, n);
+    let other = cross(n, right);
+    let size = dot(right, side);
+    // Grains of its own, which would slide over what still flows, so only where it has stopped.
+    let still = smoothstep(0.5, 0.85, cold);
+    let grains = (bumps(p * 0.45) * 0.9 + bumps(p * 1.3) * 0.35 + bumps(p * 3.1) * 0.12) * still;
+    let height = fold.height + grains;
+    let bend = sign(size) * (dpdx(height) * side + dpdy(height) * other);
+    let far = 1. / (1. + dot(right, right) + dot(down, down));
+    let rough = normalize(abs(size) * n - bend * far + n * 1e-9);
+    // Black glass: it takes nearly all light and shines like something wet.
+    let half_way = normalize(look.sun - way);
+    let glint = pow(max(dot(rough, half_way), 0.), 40.) * 0.9 * shadow
+        + pow(max(dot(rough, half_way), 0.), 8.) * 0.06 * shadow;
+    let slope = clamp(-dot(rough, way), 0., 1.);
+    let mirror = sky(reflect(way, rough)) * (0.03 + 0.4 * pow(1. - slope, 5.)) * mix(0.3, 1., up) * 0.5;
+    let lit = look.sun_color.rgb * max(dot(rough, look.sun), 0.) * shadow
+        + look.sky_color.rgb * (1.6 + rough.y * 0.8) * mix(0.3, 1., up);
+    let rock = vec3(0.035, 0.031, 0.03) * lit + look.sun_color.rgb * glint + mirror;
+    // In the creases it is as hot as below, and the light of it falls on the sides of the folds.
+    let shown = shines(melt.x * mix(1., 0.82, up * smoothstep(1., 0.8, melt.x)));
+    let beside = shines(melt.x) * 0.06 * (1. - up) * melt.x;
+    return rock * crust + mix(shown, beside, crust);
+}
 @fragment
 fn wet_fragment(in: Skin) -> @location(0) vec4<f32> {
     let p = in.p;
@@ -254,32 +330,7 @@ fn wet_fragment(in: Skin) -> @location(0) vec4<f32> {
     var light = mirror * mirrored + look.sun_color.rgb * spark * (0.04 + mirrored);
 
     if look.kind == 3u {
-        // Its paint is how hot it is and where the crust breaks, as squares, since paint is kept as
-        // its root.
-        let melt = sqrt(paint_at(p).rg);
-        let plate = abs(fract(melt.y * 3.) * 2. - 1.);
-        // The skin of a plate is colder than what is right below it, which shows in the cracks.
-        let crust = smoothstep(0.08, 0.35, plate) * smoothstep(1., 0.75, melt.x);
-        let heat = melt.x * (1. - 0.55 * crust);
-        // Dark rock. Plates lie higher than cracks, with ropes on them where the crust was pushed
-        // together, and how this height changes from pixel to pixel turns the light (after Mikkelsen
-        // 2010).
-        let rope = abs(fract(melt.y * 13.) * 2. - 1.);
-        let height = (crust * 0.9 + rope * 0.35) * smoothstep(0.9, 0.6, heat);
-        let right = dpdx(p);
-        let down = dpdy(p);
-        let side = cross(down, n);
-        let other = cross(n, right);
-        let size = dot(right, side);
-        let bend = sign(size) * (dpdx(height) * side + dpdy(height) * other);
-        // Far away a pixel holds many of them, which then even out.
-        let near = 1. / (1. + dot(right, right) + dot(down, down));
-        let rough = normalize(abs(size) * n - bend * near + n * 1e-9);
-        let lit = look.sun_color.rgb * max(dot(rough, look.sun), 0.) * shadow
-            + look.sky_color.rgb * (1.6 + rough.y * 0.8);
-        let glint = pow(max(dot(rough, half_way), 0.), 24.) * 0.05 * shadow;
-        let rock = vec3(0.07, 0.062, 0.058) * lit + look.sun_color.rgb * glint;
-        return vec4(mix(rock, light, 0.15 * heat) + shines(heat), 1.);
+        return vec4(lava(p, n, way, mirrored, shadow), 1.);
     }
     if look.kind == 1u {
         // How much sky a place sees, from how free the space above it is. The space to the eye

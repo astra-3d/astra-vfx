@@ -214,6 +214,19 @@ impl Plan {
             lights: Light::all(effect, &numbers),
         }
     }
+    /// The shapes that are seen as rock in a step, as they stand then.
+    #[must_use]
+    pub fn rocks(&self, step: u32) -> Vec<Body> {
+        let is_rock = |n: &&Node| n.choice("look") == Some("Rock");
+        if !on(&self.effect, Kind::Shape).any(|n| is_rock(&n)) {
+            return Vec::new();
+        }
+        let numbers = Numbers::at(&self.effect, step as f32 * STEP);
+        on(&self.effect, Kind::Shape)
+            .filter(is_rock)
+            .filter_map(|n| Body::new(n, &numbers))
+            .collect()
+    }
     /// The lowest and highest corner of where most of it happens, for looking at it: all
     /// shapes at the beginning, and about as far around them as particles fly.
     #[must_use]

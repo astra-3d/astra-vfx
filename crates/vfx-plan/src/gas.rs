@@ -177,7 +177,7 @@ fn reach(effect: &Effect, node: &Node, numbers: &Numbers) -> Vec<Body> {
 }
 /// The colour of what glows, from 900 degrees at 0 to 2200 at 1. It looks yellow and white where
 /// it is very bright.
-pub fn glowing(heat: f32) -> [f32; 3] {
+fn glowing(heat: f32) -> [f32; 3] {
     [1., 0.06 + 0.42 * heat, 0.002 + 0.13 * heat * heat * heat]
 }
 fn colors(effect: &Effect, node: &Node, key: &str, other: fn(f32) -> [f32; 3]) -> Vec<[f32; 4]> {

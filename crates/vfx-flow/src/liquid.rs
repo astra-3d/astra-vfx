@@ -318,7 +318,7 @@ programs! {
     count_sorted: drops "count_sorted" [9 tallies, 10 count];
     count_fed: drops "count_fed" [10 count];
     wipe: cells "wipe" [4 cells];
-    collect: cells "collect" [0 head, 2 map, 4 cells, 5 drops, 6 count, 8 paints, 9 near];
+    collect: cells "collect" [0 head, 2 map, 4 cells, 5 drops, 6 count, 8 paints, 9 near, 13 bodies, 14 feeds];
     feed: cells "feed" [0 head, 2 map, 3 places, 4 cells, 5 drops, 7 count, 8 paints, 9 near, 13 bodies, 14 feeds];
     tell_all: listing "tell_all" [3 places, 8 near, 18 list, 19 parts];
     told: listing "told" [18 list, 19 parts];

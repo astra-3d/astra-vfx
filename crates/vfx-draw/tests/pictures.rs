@@ -212,6 +212,7 @@ fn draw(
         lines: lines.as_slice(),
         volumes: volume.as_slice(),
         lights,
+        rocks: &[],
     };
     let mut glow = Glow::new(gpu, format);
     glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);

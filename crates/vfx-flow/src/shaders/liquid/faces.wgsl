@@ -96,6 +96,10 @@ fn faces(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
             }
         }
         f.v *= exp(-slow * step_.dt);
+        if step_.is_painted == 2u && drops_in(at) > 0u {
+            // What is cold is solid.
+            f.v *= smoothstep(0.1, 0.32, heat_in(cells[at * 7u], cells[at * 7u + 5u]));
+        }
     }
     flow[at] = packed(f);
 }
@@ -123,9 +127,7 @@ fn thicken(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
         var thick = step_.thick * SHARE;
         if step_.is_painted == 2u {
             // What is hot is thinner than the crust.
-            let many = cells[at * 7u] & 0xffffu;
-            let heat = f32(cells[at * 7u + 5u] & 0xffffu) / f32(max(many, 1u) * 255u);
-            thick *= mix(1., 0.1, heat);
+            thick *= mix(1., 0.1, heat_in(cells[at * 7u], cells[at * 7u + 5u]));
         }
         f.v = mix(f.v, select(f.v, sum / max(all_, vec3(1.)), all_ > vec3(0.)), thick);
     }

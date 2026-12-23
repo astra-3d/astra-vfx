@@ -242,12 +242,15 @@ impl Fog {
         let (way, color) = sun(lights);
         (lamps.len() as u32, way, color)
     }
-    /// Fills the whole of `views`, which have so many pixels: the light, and what is hidden.
-    pub fn draw(
+    /// What is in the blocks of the first volume, which says where its fire shines.
+    pub fn found(&self) -> Option<&wgpu::Buffer> {
+        self.rooms.first().map(|r| &r.found)
+    }
+    /// Finds out how light goes through smoke, for a picture with so many pixels.
+    pub fn light(
         &mut self,
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
-        views: [&wgpu::TextureView; 2],
         size: [u32; 2],
         eye: Eye,
         shown: Shown<'_>,
@@ -299,15 +302,10 @@ impl Fog {
                 .write_buffer(&self.rooms[i].look, 0, bytemuck::bytes_of(&look));
             encoder.clear_buffer(&self.rooms[i].found, 0, None);
         }
-        // The farthest first, as those before it cover it.
-        let middle = |v: &Volume| Vec3::from(v.origin) + 256. * v.cell;
-        let mut order: Vec<_> = volumes.iter().zip(&self.rooms).collect();
-        let far = |v: &Volume| middle(v).distance_squared(eye.position());
-        order.sort_by(|(a, _), (b, _)| far(b).total_cmp(&far(a)));
         let whole = wgpu::Buffer::as_entire_buffer_binding;
         {
             let mut pass = gpu.compute(encoder, "smoke: light");
-            for (volume, room) in &order {
+            for (volume, room) in volumes.iter().zip(&self.rooms) {
                 let look = (0, whole(&room.look));
                 let map = (1, whole(&volume.map));
                 let places = (2, whole(&volume.places));
@@ -345,6 +343,22 @@ impl Fog {
                 self.light.run(&mut pass, &data, groups, *offset);
             }
         }
+    }
+    /// Fills the whole of `views`: the light, and what is hidden. Smoke ends at what is `solid`.
+    pub fn draw(
+        &self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        views: [&wgpu::TextureView; 2],
+        solid: &wgpu::TextureView,
+        eye: Eye,
+        volumes: &[Volume],
+    ) {
+        // The farthest first, as those before it cover it.
+        let middle = |v: &Volume| Vec3::from(v.origin) + 256. * v.cell;
+        let mut order: Vec<_> = volumes.iter().zip(&self.rooms).collect();
+        let far = |v: &Volume| middle(v).distance_squared(eye.position());
+        order.sort_by(|(a, _), (b, _)| far(b).total_cmp(&far(a)));
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         let mut pass = gpu.draw(encoder, "smoke: draw", views.map(|v| (v, clear)));
         pass.set_pipeline(&self.fog);
@@ -356,9 +370,16 @@ impl Fog {
                 (5, &room.shade),
                 (7, &room.found),
             ];
-            let entries = buffers.map(|(binding, buffer)| wgpu::BindGroupEntry {
-                binding,
-                resource: buffer.as_entire_binding(),
+            let entries = buffers
+                .iter()
+                .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                    binding: *binding,
+                    resource: buffer.as_entire_binding(),
+                });
+            let mut entries: Vec<_> = entries.collect();
+            entries.push(wgpu::BindGroupEntry {
+                binding: 11,
+                resource: wgpu::BindingResource::TextureView(solid),
             });
             let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("fog"),

@@ -297,8 +297,8 @@ fn lava_cools_on_its_skin_and_plays_the_same_every_time() {
             both.clone()
                 .all(|(a, b)| a.place == b.place && a.paint == b.paint)
         );
-        // 11 bits from 0 to 1.
-        let heat = |d: &Drop| (d.paint & 2047) as f32 / 2047.;
+        // 9 bits from 0 to 1.
+        let heat = |d: &Drop| (d.paint & 511) as f32 / 511.;
         let top = mean(&drops, |d| d.place.y) + 0.2;
         let of = |is_skin: bool| {
             let some = drops.iter().filter(|d| (d.place.y > top) == is_skin);
@@ -306,7 +306,7 @@ fn lava_cools_on_its_skin_and_plays_the_same_every_time() {
             sum / count
         };
         println!("skin {}, inside {}", of(true), of(false));
-        assert!(of(true) < of(false) - 0.02 && of(false) > 0.8);
+        assert!(of(true) < of(false) - 0.05 && of(false) > 0.7);
         of(true)
     });
     heats.sort_by(f32::total_cmp);

@@ -54,7 +54,13 @@ fn shapes(document: Document, step: u32) -> Vec<Line> {
         return vec![];
     }
     let selection = document.selection.get();
-    let bodies = document.player.plan.with(|p| p.bodies(step));
+    let bodies = document.player.plan.with(|p| {
+        // Rock is seen anyway.
+        let rocks = p.rocks(step);
+        let mut bodies = p.bodies(step);
+        bodies.retain(|(id, b)| selection.contains(&u64::from(id.0)) || !rocks.contains(b));
+        bodies
+    });
     let lines = bodies.into_iter().flat_map(|(id, body)| {
         let color = if selection.contains(&u64::from(id.0)) {
             look::SELECTED
@@ -256,6 +262,7 @@ fn stage(document: Document) -> Element {
                     volumes: &r.volumes,
                     surfaces: &r.surfaces,
                     lights: &r.lights,
+                    rocks: &r.rocks,
                     stage: Some(&d.stage),
                 };
                 d.glow.draw(queue, encoder, &target, eye, shown);
