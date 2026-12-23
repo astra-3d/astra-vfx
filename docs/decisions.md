@@ -54,4 +54,6 @@
 | 2026-12-23 | Particles and lines leave marks in cells, of which the largest counts, and cells soak them up. | Many can touch one cell at once. A largest whole number does not depend on the order, so results repeat. |
 | 2026-12-23 | Where smoke comes from sparks or lightning, these wait for it. | Every step of the smoke needs them as they were in that step. |
 | 2026-12-23 | Each particle has a weight, asked for by its number and never stored. It decides size, hold of the air and life together, and bursts fly in uneven jets. | With one speed for all, sparks made a perfect dome, which looked false. |
+| 2026-12-23 | The profiler plays the effect three times and keeps the shortest time of each part of each step. | Other programs and a card that rests only ever add time. |
+| 2026-12-23 | A pass counts for what it adds to the end of all before it. | Passes overlap, so from beginning to end they also contain waiting: the halo seemed to take 138 ms. Now the sum is a little below the time that really went by. |
 | 2026-12-23 | Smoke is drawn at half the size, with a start of its own for each pixel. | It is soft, so it hardly shows, and there are a quarter of the pixels. |

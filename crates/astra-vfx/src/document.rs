@@ -3,6 +3,7 @@
 use crate::board::{Board, End, holds, new_size};
 use crate::files::Keeper;
 use crate::player::Player;
+use crate::profiler::Measuring;
 use crate::view::{Side, whole};
 use crate::window::Layout;
 use astra::canvas::{Camera, Selection};
@@ -83,6 +84,7 @@ pub struct Document {
     /// The last thing worth telling, until something else happens.
     note: Signal<Option<String>>,
     pub layout: Layout,
+    pub measuring: Measuring,
     /// Keeps a copy of what is not saved.
     keeper: Signal<Option<Rc<Keeper>>>,
 }
@@ -106,6 +108,7 @@ impl Document {
             file: signal(file),
             note: signal(None),
             layout: Layout::new(),
+            measuring: Measuring::new(),
             keeper: signal(None),
         }
     }

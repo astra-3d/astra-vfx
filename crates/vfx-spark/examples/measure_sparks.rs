@@ -1,5 +1,5 @@
 //! How fast particles are: `cargo run --release -p vfx-spark --example measure_sparks`.
-use vfx_gpu::{Gpu, Timer};
+use vfx_gpu::Gpu;
 use vfx_model::{Effect, Kind, Value};
 use vfx_plan::Plan;
 use vfx_spark::{Bolts, Sparks};
@@ -34,16 +34,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for _ in 0..70 {
             sparks.step(&plan);
         }
-        let mut timer = Timer::new(&gpu, 1);
+        gpu.measure();
         let (mut card, mut processor) = (Vec::new(), Vec::new());
         for _ in 0..ROUNDS {
             let begin = std::time::Instant::now();
             let frame = plan.frame(sparks.next());
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            sparks.record(&mut timer.pass(&mut encoder, "sparks"), &frame, 0);
+            sparks.record(&mut encoder, &frame, 0);
             gpu.queue.submit([encoder.finish()]);
             processor.push(begin.elapsed().as_secs_f64() * 1e3);
-            card.extend(timer.read(&gpu)?.first().map(|(_, ms)| *ms));
+            card.extend(gpu.measured()?.passes.last().map(|p| p.ms));
         }
         let count: u32 = sparks.points().map(|p| p.count).sum();
         for (who, mut ms) in [("graphics card", card), ("processor", processor)] {
@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     e.connect((start, "shape"), (bolt, "start"))?;
     e.connect((end, "shape"), (bolt, "end"))?;
     let plan = Plan::new(&e);
-    let mut timer = Timer::new(&gpu, 1);
+    gpu.measure();
     for steps in [1, 60] {
         let (mut card, mut processor) = (Vec::new(), Vec::new());
         let mut pieces = 0;
@@ -79,10 +79,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             bolts.go(&plan, steps - 1);
             let begin = std::time::Instant::now();
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            bolts.record(&mut timer.pass(&mut encoder, "bolts"), &plan, steps);
+            bolts.record(&mut encoder, &plan, steps);
             gpu.queue.submit([encoder.finish()]);
             processor.push(begin.elapsed().as_secs_f64() * 1e3);
-            card.extend(timer.read(&gpu)?.first().map(|(_, ms)| *ms));
+            card.extend(gpu.measured()?.passes.last().map(|p| p.ms));
             pieces = bolts.lines().map(|l| l.count).sum();
         }
         for (who, mut ms) in [("graphics card", card), ("processor", processor)] {

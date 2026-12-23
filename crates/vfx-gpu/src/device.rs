@@ -1,6 +1,9 @@
 use std::fmt;
+use std::sync::Arc;
 
 use wgpu::BufferUsages as Usage;
+
+use crate::meter::Meter;
 
 /// Why there is no graphics card to work with, or no answer from it.
 #[derive(Debug)]
@@ -30,12 +33,17 @@ pub struct Gpu {
     pub device: wgpu::Device,
     /// Takes work.
     pub queue: wgpu::Queue,
+    pub(crate) meter: Arc<Meter>,
 }
 impl Gpu {
     /// Works on a device that somebody else made, such as the window.
     #[must_use]
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        Self { device, queue }
+        Self {
+            device,
+            queue,
+            meter: Arc::default(),
+        }
     }
 
     /// Opens the fastest card, or a software driver where there is none, and says its name.
@@ -72,16 +80,18 @@ impl Gpu {
                 .map_err(GpuError::NoDevice)?;
             let info = adapter.get_info();
             let name = format!("{} ({:?})", info.name, info.backend);
-            Ok((Self { device, queue }, name))
+            Ok((Self::new(device, queue), name))
         })
     }
 
     /// A buffer for so many numbers of 32 bits, with zeros in it.
     #[must_use]
     pub fn buffer(&self, label: &str, len: u32, extra: Usage) -> wgpu::Buffer {
+        let size = u64::from(len.max(1)) * 4;
+        self.meter.made(label, size);
         self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
-            size: u64::from(len.max(1)) * 4,
+            size,
             usage: Usage::STORAGE | Usage::COPY_DST | Usage::COPY_SRC | extra,
             mapped_at_creation: false,
         })

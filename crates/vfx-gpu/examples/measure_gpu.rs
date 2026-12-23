@@ -1,5 +1,5 @@
 //! How fast the ground is: `cargo run --release -p vfx-gpu --example measure_gpu`.
-use vfx_gpu::{Gpu, Scan, Sort, Timer};
+use vfx_gpu::{Gpu, Scan, Sort};
 use wgpu::BufferUsages as Usage;
 
 const ROUNDS: usize = 30;
@@ -18,21 +18,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scan = Scan::new(&gpu, &sums, count(), len);
         let sort = |bits| Sort::new(&gpu, [&keys, &values], count(), len, bits);
         let (short, long) = (sort(16), sort(32));
-        let mut timer = Timer::new(&gpu, 3);
+        gpu.measure();
         let mut times: Vec<(&str, Vec<f64>)> = Vec::new();
         for _ in 0..ROUNDS {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            scan.run(&mut timer.pass(&mut encoder, "sums"));
+            scan.run(&mut gpu.compute(&mut encoder, "sums"));
             encoder.copy_buffer_to_buffer(&fresh, 0, &keys, 0, None);
-            short.run(&mut timer.pass(&mut encoder, "sort, 16 bits"));
+            short.run(&mut gpu.compute(&mut encoder, "sort, 16 bits"));
             encoder.copy_buffer_to_buffer(&fresh, 0, &keys, 0, None);
-            long.run(&mut timer.pass(&mut encoder, "sort, 32 bits"));
+            long.run(&mut gpu.compute(&mut encoder, "sort, 32 bits"));
             gpu.queue.submit([encoder.finish()]);
-            for (i, (name, ms)) in timer.read(&gpu)?.into_iter().enumerate() {
+            for (i, pass) in gpu.measured()?.passes.into_iter().enumerate() {
                 if i == times.len() {
-                    times.push((name, Vec::new()));
+                    times.push((pass.name, Vec::new()));
                 }
-                times[i].1.push(ms);
+                times[i].1.push(pass.ms);
             }
         }
         if times.is_empty() {

@@ -8,6 +8,7 @@ use crate::graph::{self, GraphView};
 use crate::library::library;
 use crate::look;
 use crate::parts::{button, changing};
+use crate::profiler::profiler;
 use crate::settings::{favorites, settings};
 use crate::timeline::timeline;
 use crate::view::view;
@@ -44,6 +45,9 @@ const PANES: [Pane; 4] = [Pane::View, Pane::Timeline, Pane::Graph, Pane::Details
 /// The tabs of the last panel.
 pub const TABS: [&str; 3] = ["Settings", "Favorites", "Library"];
 pub const DETAILS: usize = 0;
+/// The tabs below the 3D view.
+pub const LOWER: [&str; 2] = ["Timeline", "Profiler"];
+pub const PROFILER: usize = 1;
 pub const LIBRARY: usize = 2;
 
 /// What the handles in the 3D view do.
@@ -65,6 +69,8 @@ pub struct Layout {
     pub details: Signal<bool>,
     /// Which tab of the last panel is shown.
     pub tab: Signal<usize>,
+    /// Which tab below the 3D view is shown.
+    pub lower: Signal<usize>,
     pub tool: Signal<Tool>,
     pub floor: Signal<bool>,
     pub outlines: Signal<bool>,
@@ -77,6 +83,7 @@ impl Layout {
             timeline: signal(true),
             details: signal(true),
             tab: signal(DETAILS),
+            lower: signal(0),
             tool: signal(Tool::Move),
             floor: signal(true),
             outlines: signal(true),
@@ -91,6 +98,7 @@ impl Layout {
         self.timeline.set(true);
         self.details.set(true);
         self.tab.set(DETAILS);
+        self.lower.set(0);
     }
     fn places(self, r: Rect) -> [Rect; 4] {
         if let Some(full) = self.full.get() {
@@ -473,12 +481,19 @@ pub fn root(document: Document) -> Element {
         view(document),
         vec![see],
     );
+    let lower = Dynamic::new(
+        move || layout.lower.get(),
+        move |tab| match *tab {
+            PROFILER => profiler(document),
+            _ => timeline(document),
+        },
+    );
     let timeline = panel(
         document,
         Pane::Timeline,
-        &["Timeline"],
-        only(),
-        timeline(document),
+        &LOWER,
+        layout.lower,
+        lower,
         vec![],
     );
     let graph = Element::new(GraphView::new(document));

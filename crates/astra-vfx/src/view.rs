@@ -216,6 +216,7 @@ fn stage(document: Document) -> Element {
     let is_waiting = Arc::clone(&is_behind);
     let is_full = Arc::new(AtomicBool::new(false));
     let was_full = Arc::clone(&is_full);
+    let live = document.player.live.get_untracked();
     let view = Viewport::new(
         "3D view",
         move |cx| {
@@ -237,11 +238,12 @@ fn stage(document: Document) -> Element {
             }
         },
         move |scene: &Scene, frame: GpuFrame<'_>| {
+            let begin = std::time::Instant::now();
             let gpu = Gpu::new(frame.gpu.device.clone(), frame.gpu.queue.clone());
             if drawing.as_ref().is_none_or(|d| !d.solvers.is_on(&gpu)) {
                 drawing = Some(Drawing {
-                    stage: Stage::new(&gpu.device, GpuFrame::FORMAT),
-                    glow: Glow::new(&gpu.device, GpuFrame::FORMAT),
+                    stage: Stage::new(&gpu, GpuFrame::FORMAT),
+                    glow: Glow::new(&gpu, GpuFrame::FORMAT),
                     solvers: Solvers::new(gpu.clone()),
                 });
             }
@@ -272,13 +274,17 @@ fn stage(document: Document) -> Element {
                 };
                 d.glow.draw(queue, encoder, &target, eye, shown);
             }
+            live.busy(begin.elapsed());
         },
     )
     .on_event(move |cx, event| {
         if let Event::AnimationFrame { elapsed } = event {
             let is_full = was_full.load(Ordering::Relaxed);
             document.player.is_full.set_if_changed(is_full);
-            if untrack(|| document.player.moves()) {
+            let moves = untrack(|| document.player.moves());
+            let live = document.player.live.get_untracked();
+            live.frame(moves.then_some(*elapsed));
+            if moves {
                 document.player.tick(*elapsed);
                 // Also when no step was due, or it would stand still until the next event.
                 cx.request_animation();

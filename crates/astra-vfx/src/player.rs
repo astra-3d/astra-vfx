@@ -1,7 +1,8 @@
 //! Playing the effect: which moment is shown, and the solvers that bring it there.
 
 use astra::reactive::{Signal, batch, signal};
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use vfx_draw::{Light, Shine};
 use vfx_flow::{Flow, Given};
@@ -77,6 +78,8 @@ pub struct Player {
     pub speed: Signal<f32>,
     /// Whether every frame shows its moment to the end, however long that takes. For pictures.
     pub exact: Signal<bool>,
+    /// How long the last frames took.
+    pub live: Signal<Live>,
 }
 impl Player {
     pub fn new(effect: &Effect) -> Self {
@@ -90,6 +93,7 @@ impl Player {
             looping: signal(true),
             speed: signal(1.),
             exact: signal(false),
+            live: signal(Live::default()),
         }
     }
     /// Plays on with another effect, so that an edit shows at once.
@@ -183,6 +187,43 @@ impl Player {
     }
 }
 
+/// Milliseconds of the last frames while it played, the newest at the end: from one to the next,
+/// and what the processor did for the 3D view in each.
+#[derive(Clone, Default)]
+pub struct Live(Arc<Mutex<Frames>>);
+#[derive(Default)]
+struct Frames {
+    last: Option<Duration>,
+    busy: f32,
+    frames: VecDeque<[f32; 2]>,
+}
+impl Live {
+    pub const MOST: usize = 240;
+    fn frames(&self) -> MutexGuard<'_, Frames> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// The processor was busy for so long.
+    pub fn busy(&self, time: Duration) {
+        self.frames().busy += time.as_secs_f32() * 1e3;
+    }
+    /// A frame begins, or nothing if it stands still.
+    pub fn frame(&self, now: Option<Duration>) {
+        let mut f = self.frames();
+        let busy = std::mem::take(&mut f.busy);
+        if let (Some(last), Some(now)) = (f.last, now) {
+            if f.frames.len() == Self::MOST {
+                f.frames.pop_front();
+            }
+            let gap = now.saturating_sub(last).as_secs_f32() * 1e3;
+            f.frames.push_back([gap, busy]);
+        }
+        f.last = now;
+    }
+    pub fn last(&self) -> Vec<[f32; 2]> {
+        self.frames().frames.iter().copied().collect()
+    }
+}
+
 /// What there is at a moment.
 pub struct Results {
     pub points: Vec<Points>,
@@ -252,17 +293,22 @@ impl Solvers {
                 let lines = plan.bolts.iter().map(|b| b.id);
                 let lines = lines.zip(self.bolts.lines().map(Given::Lines));
                 let given: Vec<_> = points.chain(lines).collect();
+                let _span = self.gpu.span("smoke and fire");
                 self.flow.step_with(plan, &given);
             }
             self.others(plan, Moment { step: end, ..to }, edited);
             end
         } else {
-            for _ in 0..due {
-                self.flow.step(plan);
+            {
+                let _span = self.gpu.span("smoke and fire");
+                for _ in 0..due {
+                    self.flow.step(plan);
+                }
             }
             self.others(plan, to, edited);
             to.step
         };
+        let _span = self.gpu.span("results and lights");
         let points: Vec<_> = self.sparks.points().collect();
         let lines: Vec<_> = self.bolts.lines().collect();
         Results {
@@ -273,6 +319,11 @@ impl Solvers {
             is_behind: self.flow.next() < to.step,
             is_full: self.flow.is_full(),
         }
+    }
+    /// Waits for the card and counts the cells of all gases.
+    pub fn cells(&self) -> Result<u32, String> {
+        let blocks = self.flow.filled().map_err(|e| e.to_string())?;
+        Ok(blocks.iter().map(|[there, _]| there * 512).sum())
     }
     /// Brings sparks and lightning to a moment.
     fn others(&mut self, plan: &Plan, to: Moment, edited: bool) {
@@ -290,9 +341,13 @@ impl Solvers {
             self.sparks.jump(plan, to.step);
             self.run = to.run;
         }
-        while self.sparks.next() < to.step {
-            self.sparks.step(plan);
+        {
+            let _span = self.gpu.span("particles");
+            while self.sparks.next() < to.step {
+                self.sparks.step(plan);
+            }
         }
+        let _span = self.gpu.span("lightning");
         self.bolts.go(plan, to.step);
     }
 }

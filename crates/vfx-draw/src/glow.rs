@@ -40,7 +40,7 @@ pub struct Shown<'a> {
 
 /// Draws particles and lines that shine, smoke and fire, on top of what is there.
 pub struct Glow {
-    device: wgpu::Device,
+    gpu: Gpu,
     streak: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     smaller: wgpu::RenderPipeline,
@@ -72,7 +72,8 @@ struct Pictures {
 impl Glow {
     /// For pictures of this format, whose colours are written as they are.
     #[must_use]
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
+        let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("glow"),
             source: wgpu::ShaderSource::Wgsl(
@@ -127,7 +128,7 @@ impl Glow {
             pipeline(["whole_vertex", fragment], TriangleList, format, blend)
         };
         Self {
-            device: device.clone(),
+            gpu: gpu.clone(),
             streak: pipeline(
                 ["streak_vertex", "streak_fragment"],
                 TriangleStrip,
@@ -153,7 +154,7 @@ impl Glow {
     fn pictures(&self, size: [u32; 2]) -> Pictures {
         let picture = |i: usize| {
             let [width, height] = size.map(|v| (v >> i).max(1));
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("light"),
                 size: wgpu::Extent3d {
                     width,
@@ -181,11 +182,13 @@ impl Glow {
                 binding: *binding,
                 resource: wgpu::BindingResource::TextureView(view),
             }));
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("light"),
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &entries,
-            })
+            self.gpu
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("light"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &entries,
+                })
         };
         let fog = picture(1);
         let fog_data = bind(&self.larger, &[(0, &fog)]);
@@ -232,11 +235,10 @@ impl Glow {
             return;
         };
         if !volumes.is_empty() {
-            let gpu = Gpu::new(self.device.clone(), queue.clone());
-            let fog = self.fog.get_or_insert_with(|| Fog::new(&gpu, LIGHT));
+            let fog = self.fog.get_or_insert_with(|| Fog::new(&self.gpu, LIGHT));
             let half = size.map(|v| (v / 2).max(1));
             fog.draw(
-                &gpu,
+                &self.gpu,
                 encoder,
                 [&pictures.fog.0, &pictures.hidden],
                 half,
@@ -252,7 +254,7 @@ impl Glow {
         };
         while self.looks.len() < points.len() + lines.len() {
             self.looks
-                .push(self.device.create_buffer(&wgpu::BufferDescriptor {
+                .push(self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("look of particles"),
                     size: size_of::<Look>() as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -308,11 +310,14 @@ impl Glow {
                         resource: wgpu::BindingResource::TextureView(hidden),
                     };
                     let entries = [a, b, smoke];
-                    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("what shines"),
-                        layout: &pipeline.get_bind_group_layout(0),
-                        entries: &entries,
-                    });
+                    let group = self
+                        .gpu
+                        .device
+                        .create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("what shines"),
+                            layout: &pipeline.get_bind_group_layout(0),
+                            entries: &entries,
+                        });
                     (pipeline, group, count)
                 },
             )
@@ -321,7 +326,9 @@ impl Glow {
         {
             // How opaque the light is, only smoke says.
             let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-            let mut pass = begin(encoder, &pictures.views[0], clear);
+            let mut pass =
+                self.gpu
+                    .draw(encoder, "sparks and lines", [(&pictures.views[0], clear)]);
             if !volumes.is_empty() {
                 pass.set_pipeline(&self.larger);
                 pass.set_bind_group(0, &pictures.fog.1, &[]);
@@ -333,41 +340,33 @@ impl Glow {
                 pass.draw(0..4, 0..*count);
             }
         }
-        let mut whole = |view, load, pipeline, group| {
-            let mut pass = begin(encoder, view, load);
+        let mut whole = |name, view, load, pipeline, group| {
+            let mut pass = self.gpu.draw(encoder, name, [(view, load)]);
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         };
         for (group, view) in pictures.down.iter().zip(&pictures.views[1..]) {
-            whole(view, black, &self.smaller, group);
+            whole("halo", view, black, &self.smaller, group);
         }
         // Back up to half the size, which is where the halo is read.
         for i in (1..HALVES).rev() {
             let view = &pictures.views[i];
-            whole(view, wgpu::LoadOp::Load, &self.larger, &pictures.up[i]);
+            whole(
+                "halo",
+                view,
+                wgpu::LoadOp::Load,
+                &self.larger,
+                &pictures.up[i],
+            );
         }
         let load = wgpu::LoadOp::Load;
-        whole(target.view, load, &self.develop, &pictures.develop);
+        whole(
+            "develop",
+            target.view,
+            load,
+            &self.develop,
+            &pictures.develop,
+        );
     }
-}
-
-fn begin<'e>(
-    encoder: &'e mut wgpu::CommandEncoder,
-    view: &wgpu::TextureView,
-    load: wgpu::LoadOp<wgpu::Color>,
-) -> wgpu::RenderPass<'e> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("glow"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load,
-                store: wgpu::StoreOp::Store,
-            },
-        })],
-        ..Default::default()
-    })
 }

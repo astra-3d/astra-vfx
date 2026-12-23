@@ -2,7 +2,7 @@ use crate::Gpu;
 
 /// Compiled WGSL with one or more entry points.
 pub struct Shader {
-    device: wgpu::Device,
+    gpu: Gpu,
     module: wgpu::ShaderModule,
 }
 impl Shader {
@@ -25,8 +25,10 @@ impl Shader {
             let info = pollster::block_on(module.get_compilation_info());
             panic!("shader {label}: {error}\n{:#?}", info.messages);
         }
-        let device = gpu.device.clone();
-        Self { device, module }
+        Self {
+            gpu: gpu.clone(),
+            module,
+        }
     }
     /// One entry point, with values for its `override`s.
     #[must_use]
@@ -43,15 +45,15 @@ impl Shader {
             cache: None,
         };
         Kernel {
-            device: self.device.clone(),
-            pipeline: self.device.create_compute_pipeline(&descriptor),
+            gpu: self.gpu.clone(),
+            pipeline: self.gpu.device.create_compute_pipeline(&descriptor),
         }
     }
 }
 
 /// A program for the graphics card, ready to run.
 pub struct Kernel {
-    device: wgpu::Device,
+    gpu: Gpu,
     pipeline: wgpu::ComputePipeline,
 }
 impl Kernel {
@@ -65,11 +67,14 @@ impl Kernel {
                 resource: wgpu::BindingResource::Buffer(buffer.clone()),
             })
             .collect();
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &entries,
-        })
+        self.gpu.meter.bound();
+        self.gpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            })
     }
     /// Runs one group.
     pub fn once(&self, pass: &mut wgpu::ComputePass<'_>, data: &wgpu::BindGroup) {

@@ -106,12 +106,14 @@ impl Sparks {
     pub fn prepare(&mut self, plan: &Plan) {
         let mut old = std::mem::take(&mut self.pools);
         for room in &plan.particles {
+            self.gpu.work_for(Some(room.id.0));
             let same = |p: &Pool| p.room.id == room.id && p.room.capacity == room.capacity;
             let kept = old.iter().position(same).map(|i| old.swap_remove(i));
             let mut pool = kept.unwrap_or_else(|| Pool::new(&self.gpu, room));
             pool.room = room.clone();
             self.pools.push(pool);
         }
+        self.gpu.work_for(None);
     }
     /// Goes straight to a step of a plan, with the particles that playing would have led to.
     ///
@@ -153,16 +155,11 @@ impl Sparks {
         let step = self.next;
         let frame = plan.frame(step);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        self.record(
-            &mut encoder.begin_compute_pass(&Default::default()),
-            &frame,
-            plan.seed(),
-        );
+        self.record(&mut encoder, &frame, plan.seed());
         self.gpu.queue.submit([encoder.finish()]);
     }
-    /// Adds the next step to a pass, which has to be handed in before the one after it is
-    /// recorded.
-    pub fn record(&mut self, pass: &mut wgpu::ComputePass<'_>, frame: &Frame, seed: u32) {
+    /// Records the next step, which has to be handed in before the one after it is recorded.
+    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame, seed: u32) {
         for (pool, particles) in self.pools.iter_mut().zip(&frame.particles) {
             debug_assert_eq!(pool.room.id, particles.id);
             let fresh = pool.age(self.next, particles);
@@ -170,6 +167,8 @@ impl Sparks {
             if pool.count == 0 {
                 continue;
             }
+            self.gpu.work_for(Some(particles.id.0));
+            let pass = &mut self.gpu.compute(encoder, "fly");
             let packed = pack::pack(particles, fresh, pool.count);
             let head = pack::Step {
                 time: frame.time,
@@ -216,6 +215,7 @@ impl Sparks {
             let data = self.move_.bind(&data);
             self.move_.times(pass, &data, pool.count.div_ceil(64));
         }
+        self.gpu.work_for(None);
         self.next += 1;
     }
     /// The particles as they are after the last step.

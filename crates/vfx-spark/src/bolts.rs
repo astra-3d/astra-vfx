@@ -89,15 +89,11 @@ impl Bolts {
             return;
         }
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        self.record(
-            &mut encoder.begin_compute_pass(&Default::default()),
-            plan,
-            steps,
-        );
+        self.record(&mut encoder, plan, steps);
         self.gpu.queue.submit([encoder.finish()]);
     }
-    /// Adds the same to a pass, which has to be handed in before the next one is recorded.
-    pub fn record(&mut self, pass: &mut wgpu::ComputePass<'_>, plan: &Plan, steps: u32) {
+    /// Records the same, which has to be handed in before the next one is recorded.
+    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, plan: &Plan, steps: u32) {
         let before = self.steps.replace(steps).filter(|b| *b <= steps);
         for (i, (storm, bolt)) in self.storms.iter_mut().zip(&plan.bolts).enumerate() {
             let oldest = steps.saturating_sub(bolt.longest);
@@ -108,8 +104,10 @@ impl Bolts {
                 storm.living.extend(plan.strikes(i, step));
             }
             storm.living.retain(|s| s.age(steps).is_some());
-            storm.record(&self.gpu, &self.grow, pass, steps);
+            self.gpu.work_for(Some(bolt.id.0));
+            storm.record(&self.gpu, &self.grow, encoder, steps);
         }
+        self.gpu.work_for(None);
     }
     /// The bolts as they are now.
     pub fn lines(&self) -> impl Iterator<Item = Lines> {
@@ -124,7 +122,7 @@ fn forks(strike: &Strike) -> u32 {
     (strike.branches.clamp(0., 1.) * FORKS).round() as u32
 }
 impl Storm {
-    fn record(&mut self, gpu: &Gpu, grow: &Kernel, pass: &mut wgpu::ComputePass<'_>, steps: u32) {
+    fn record(&mut self, gpu: &Gpu, grow: &Kernel, encoder: &mut wgpu::CommandEncoder, steps: u32) {
         // As much for each as the largest needs, so that a piece knows its strike.
         let forks_ = self.living.iter().map(forks).max().unwrap_or_default();
         let pieces = MAIN + forks_ * FORK;
@@ -177,6 +175,7 @@ impl Storm {
             (2, strikes_),
             (3, bodies),
         ];
+        let pass = &mut gpu.compute(encoder, "grow");
         grow.grid(pass, &grow.bind(&data), [pieces.div_ceil(64), strikes]);
     }
 }

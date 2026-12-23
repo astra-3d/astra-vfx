@@ -10,7 +10,7 @@ A tool for visual effects (liquid, smoke, fire, lightning, particles), built wit
 - **The waist.** Drawing and exports take points, lines, volumes and surfaces, never a solver.
 - **The rules of speed** in `docs/architecture.md`: nothing waits for the processor while playing, no allocation while playing, only where something is.
 - **No tree of blocks, and no patching of the block map** between steps. It is flat and made anew. Changing that is a decision for the owner, not for a commit.
-- **Performance numbers are targets** until something measured them; then say on which machine.
+- **Performance numbers are targets** until something measured them; then say on which machine. `astra-vfx --example NAME --profile` says what every part costs; look before and after a change.
 - **Three systems.** The base path uses only what Metal, Vulkan and DirectX 12 all have through wgpu. Extras are optional and tested against the base.
 - **Saved effects.** Kinds, pins, settings and choices are read by key; renaming one breaks files.
 - **The table** in `kind.rs` is the one place for nodes. After a change run `UPDATE_DOCS=1 cargo test -p vfx-model --test nodes`.

@@ -1,7 +1,7 @@
 //! Compares what the graphics card gives with the plain way to do it.
 use std::sync::LazyLock;
 
-use vfx_gpu::{Gpu, Scan, Sort, Timer};
+use vfx_gpu::{Gpu, Scan, Sort};
 use wgpu::BufferUsages as Usage;
 
 static GPU: LazyLock<Gpu> = LazyLock::new(|| {
@@ -109,20 +109,30 @@ fn sorting_fewer_or_more_than_there_is_room_for() {
 }
 
 #[test]
-fn passes_are_timed_where_the_card_can() {
-    let mut timer = Timer::new(&GPU, 1);
-    for _ in 0..2 {
-        let mut encoder = GPU.device.create_command_encoder(&Default::default());
-        drop(timer.pass(&mut encoder, "first"));
-        drop(timer.pass(&mut encoder, "without room"));
-        GPU.queue.submit([encoder.finish()]);
-        let names: Vec<_> = (timer.read(&GPU).unwrap().iter())
-            .map(|(n, _)| *n)
-            .collect();
-        let can = GPU
-            .device
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY);
-        assert_eq!(names, if can { vec!["first"] } else { vec![] });
+fn work_is_measured_only_when_asked_for() {
+    // One of its own, as others may work at the same time.
+    let gpu = Gpu::new(GPU.device.clone(), GPU.queue.clone());
+    let work = || {
+        gpu.next_round();
+        gpu.work_for(Some(7));
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        drop(gpu.compute(&mut encoder, "first"));
+        drop(gpu.compute(&mut encoder, "second"));
+        drop(gpu.buffer("thing", 256, Usage::empty()));
+        let _span = gpu.span("handing in");
+        gpu.queue.submit([encoder.finish()]);
+    };
+    work();
+    assert!(gpu.measured().unwrap().spans.is_empty());
+    gpu.clone().measure();
+    let can = (gpu.device.features()).contains(wgpu::Features::TIMESTAMP_QUERY);
+    for round in 1..3 {
+        work();
+        let found = gpu.measured().unwrap();
+        let names: Vec<_> = found.passes.iter().map(|p| p.name).collect();
+        assert_eq!(names, if can { vec!["first", "second"] } else { vec![] });
+        assert!(found.passes.iter().all(|p| p.owner == Some(7)));
+        assert_eq!((found.spans.len(), found.spans[0].round), (1, round));
+        assert_eq!((found.made[0].count, found.made[0].bytes), (1, 1024));
     }
 }

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use vfx_model::{Carries, Kind};
 
-const fn hex(color: u32) -> Color {
+pub const fn hex(color: u32) -> Color {
     Color::from_hex(color)
 }
 
@@ -227,6 +227,8 @@ pub const TIDY: Icon = outline("\u{e67d}");
 pub const NOTE: Icon = outline("\u{e349}");
 pub const START: Icon = outline("\u{e5a5}");
 pub const END: Icon = outline("\u{e5a7}");
+pub const CLOCK: Icon = outline("\u{e493}");
+pub const COPY: Icon = outline("\u{e1cb}");
 pub const DOWN: Icon = outline("\u{e136}");
 pub const BACK: Icon = outline("\u{e139}");
 pub const NEXT: Icon = outline("\u{e13b}");

@@ -5,6 +5,7 @@
 //! astra-vfx … --write OUT.avfx                 write the effect to a file, no window
 //! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS] [--select NODE] [--tab NAME]
 //!                                              draw the window into a picture, no window
+//! astra-vfx … --profile [--size 1600x1300]     say what every part of the effect costs, no window
 //! astra-vfx … --frames N                       open a window, exit after N frames
 //! astra-vfx … --seconds N                      open a window, exit after N seconds
 //! ```
@@ -20,6 +21,8 @@ mod library;
 mod look;
 mod parts;
 mod player;
+mod profile;
+mod profiler;
 mod settings;
 mod timeline;
 mod view;
@@ -38,7 +41,7 @@ use vfx_model::Effect;
 use vfx_model::examples::EXAMPLES;
 
 const USAGE: &str = "usage: astra-vfx [EFFECT.avfx | --example NAME]
-       [--write OUT.avfx | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] [--tab NAME] | --frames N | --seconds N]";
+       [--write OUT.avfx | --profile [--size WxH] | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] [--tab NAME] | --frames N | --seconds N]";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -52,6 +55,8 @@ struct Args {
     seconds: Option<u64>,
     select: Option<String>,
     tab: Option<usize>,
+    lower: Option<usize>,
+    profile: bool,
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -64,10 +69,16 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--select" => found.select = Some(value()?),
             "--tab" => {
                 let v = value()?;
+                let named = |t: &&str| t.eq_ignore_ascii_case(&v);
+                found.lower = window::LOWER.iter().position(named);
+                if found.lower.is_some() {
+                    continue;
+                }
                 let tab = window::TABS.iter().position(|t| t.eq_ignore_ascii_case(&v));
                 let names = window::TABS.join(", ");
                 found.tab = Some(tab.ok_or_else(|| format!("--tab expects one of {names}"))?);
             }
+            "--profile" => found.profile = true,
             "--write" => found.write = Some(value()?.into()),
             "--screenshot" => found.screenshot = Some(value()?.into()),
             "--size" => {
@@ -135,10 +146,17 @@ fn run(args: Args) -> Result<(), String> {
         println!("wrote {}", path.display());
         return Ok(());
     }
+    if args.profile {
+        let (w, h) = args.size.unwrap_or((1600, 1300));
+        let found = profile::measure(&effect, [w, h], &Default::default())?;
+        println!("{}: {}", effect.name(), found.text());
+        return Ok(());
+    }
     if let Some(path) = &args.screenshot {
         let size = args.size.unwrap_or((1600, 900));
         let time = args.time.unwrap_or(0.5);
-        return screenshot(effect, path, size, time, args.select.as_deref(), args.tab);
+        let tabs = [args.tab, args.lower];
+        return screenshot(effect, path, size, time, args.select.as_deref(), tabs);
     }
     let options = AppOptions {
         window: WindowOptions {
@@ -209,7 +227,7 @@ fn screenshot(
     size: (u32, u32),
     time: f32,
     select: Option<&str>,
-    tab: Option<usize>,
+    [tab, lower]: [Option<usize>; 2],
 ) -> Result<(), String> {
     let document = Document::new(effect, None);
     document.player.show(time);
@@ -217,6 +235,11 @@ fn screenshot(
     if let Some(name) = select.filter(|name| !document.select_named(name)) {
         return Err(format!("there is no node {name}"));
     }
+    if lower == Some(window::PROFILER) {
+        let found = profile::measure(&document.effect(), [1600, 1300], &Default::default())?;
+        document.measuring.show(found);
+    }
+    document.layout.lower.set(lower.unwrap_or(0));
     document.layout.tab.set(tab.unwrap_or(window::DETAILS));
     let adapter = view::draw(window::root(document), path, size, 1.)?;
     println!("wrote {} on {adapter}", path.display());

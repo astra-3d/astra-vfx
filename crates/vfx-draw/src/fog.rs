@@ -247,7 +247,7 @@ impl Fog {
     ) {
         let volumes = shown.volumes;
         let (lamps, sun, [r, g, b]) = {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
+            let mut pass = gpu.compute(encoder, "smoke: lamps");
             self.gather(gpu, &mut pass, shown.lights)
         };
         let [position, right, up, forward] = eye.vectors(size);
@@ -299,7 +299,7 @@ impl Fog {
         order.sort_by(|(a, _), (b, _)| far(b).total_cmp(&far(a)));
         let whole = wgpu::Buffer::as_entire_buffer_binding;
         {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
+            let mut pass = gpu.compute(encoder, "smoke: light");
             for (volume, room) in &order {
                 let look = (0, whole(&room.look));
                 let map = (1, whole(&volume.map));
@@ -338,22 +338,8 @@ impl Fog {
                 self.light.run(&mut pass, &data, groups, *offset);
             }
         }
-        let attachment = |view| {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })
-        };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("fog"),
-            color_attachments: &views.map(attachment),
-            ..Default::default()
-        });
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        let mut pass = gpu.draw(encoder, "smoke: draw", views.map(|v| (v, clear)));
         pass.set_pipeline(&self.fog);
         for (volume, room) in &order {
             let buffers = [

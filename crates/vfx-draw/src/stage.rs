@@ -1,5 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
+use vfx_gpu::Gpu;
 
 use crate::Eye;
 
@@ -40,7 +41,7 @@ struct Instance {
 
 /// The empty stage: a background, a floor with a grid, and lines.
 pub struct Stage {
-    device: wgpu::Device,
+    gpu: Gpu,
     uniforms: wgpu::Buffer,
     group: wgpu::BindGroup,
     floor: wgpu::RenderPipeline,
@@ -50,7 +51,8 @@ pub struct Stage {
 impl Stage {
     /// For pictures of this format, whose colours are written as they are.
     #[must_use]
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
+        let device = &gpu.device;
         let module = device.create_shader_module(wgpu::include_wgsl!("stage.wgsl"));
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("stage"),
@@ -130,7 +132,7 @@ impl Stage {
             over,
         );
         Self {
-            device: device.clone(),
+            gpu: gpu.clone(),
             uniforms,
             group,
             floor,
@@ -149,7 +151,7 @@ impl Stage {
     /// Whether it was made on this device.
     #[must_use]
     pub fn is_on(&self, device: &wgpu::Device) -> bool {
-        self.device == *device
+        self.gpu.device == *device
     }
     /// Fills the whole target. `back` and `grid` are the colours of background and floor.
     ///
@@ -184,22 +186,12 @@ impl Stage {
             .collect();
         let bytes: &[u8] = bytemuck::cast_slice(&instances);
         if self.lines.size() < bytes.len() as u64 {
-            self.lines = Self::room(&self.device, lines.len().next_power_of_two());
+            self.lines = Self::room(&self.gpu.device, lines.len().next_power_of_two());
         }
         queue.write_buffer(&self.lines, 0, bytes);
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("stage"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+        let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        let views = [(target.view, black)];
+        let mut pass = self.gpu.draw(encoder, "floor and outlines", views);
         pass.set_bind_group(0, &self.group, &[]);
         pass.set_pipeline(&self.floor);
         pass.draw(0..3, 0..1);

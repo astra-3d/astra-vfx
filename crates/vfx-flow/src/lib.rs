@@ -16,7 +16,7 @@ mod levels;
 mod pack;
 mod watch;
 
-use vfx_gpu::{Gpu, Kernel, Scan, Shader, Timer, Volume};
+use vfx_gpu::{Gpu, Kernel, Scan, Shader, Volume};
 use vfx_plan::{BLOCK, BODIES, FORCES, Frame, Gas, GasRoom, NodeId, Plan, SPACE};
 use wgpu::{BindGroup, Buffer, BufferUsages as Usage, CommandEncoder};
 
@@ -75,6 +75,7 @@ impl Flow {
         let mut old = std::mem::take(&mut self.pools);
         let mut all = true;
         for room in &plan.gas {
+            self.gpu.work_for(Some(room.id.0));
             let same = |p: &Pool| {
                 let r = &p.room;
                 let space = (r.cell, r.origin, r.blocks) == (room.cell, room.origin, room.blocks);
@@ -86,6 +87,7 @@ impl Flow {
             pool.room = room.clone();
             self.pools.push(pool);
         }
+        self.gpu.work_for(None);
         all
     }
     /// Goes on by one step without doing it, where there is no gas.
@@ -103,8 +105,7 @@ impl Flow {
     pub fn step_with(&mut self, plan: &Plan, given: &[(NodeId, Given)]) {
         let frame = plan.frame(self.next);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        let mut timer = Timer::new(&self.gpu, 0);
-        self.record(&mut encoder, &frame, given, plan.seed(), &mut timer);
+        self.record(&mut encoder, &frame, given, plan.seed());
         self.gpu.queue.submit([encoder.finish()]);
     }
     /// Records the next step, which has to be handed in before the one after it is recorded.
@@ -114,10 +115,10 @@ impl Flow {
         frame: &Frame,
         given: &[(NodeId, Given)],
         seed: u32,
-        timer: &mut Timer,
     ) {
         for (pool, gas) in self.pools.iter_mut().zip(&frame.gas) {
             debug_assert_eq!(pool.room.id, gas.id);
+            self.gpu.work_for(Some(gas.id.0));
             pool.upload(&self.gpu, gas, frame.time, seed);
             if gas.feeds.iter().any(|f| !f.from.is_empty()) {
                 let new = || Drops::new(&self.gpu, pool.room.blocks);
@@ -126,10 +127,11 @@ impl Flow {
             } else {
                 pool.drops = None;
             }
-            pool.record(encoder, timer);
+            pool.record(&self.gpu, encoder);
             let groups = &pool.halves[pool.now].groups;
             pool.watch.record(encoder, groups, 24 * 4);
         }
+        self.gpu.work_for(None);
         self.next += 1;
     }
     /// Smoke and fire as they are after the last step.
@@ -351,12 +353,12 @@ impl Pool {
             }
         }
     }
-    fn record(&mut self, encoder: &mut CommandEncoder, timer: &mut Timer) {
+    fn record(&mut self, gpu: &Gpu, encoder: &mut CommandEncoder) {
         let to = 1 - self.now;
         let (k, d) = (&self.kernels, &self.data[to]);
         let (before, groups) = (&self.halves[self.now].groups, &self.halves[to].groups);
         {
-            let pass = &mut timer.pass(encoder, "blocks");
+            let pass = &mut gpu.compute(encoder, "blocks");
             k.mark.run(pass, &d.mark, before, ALL);
             if let Some(drops) = &self.drops {
                 drops.announce(pass, &self.lists[0], &self.marks);
@@ -366,29 +368,36 @@ impl Pool {
             k.place.times(pass, &d.place, MAP / 256);
         }
         {
-            let pass = &mut timer.pass(encoder, "look back");
+            let pass = &mut gpu.compute(encoder, "look back");
             k.look_back.run(pass, &d.look_back, groups, ALL);
         }
         {
-            let pass = &mut timer.pass(encoder, "move");
+            let pass = &mut gpu.compute(encoder, "move");
             k.move_.run(pass, &d.move_, groups, ALL);
         }
+        if let Some(drops) = &self.drops {
+            let pass = &mut gpu.compute(encoder, "feed from others");
+            drops.fall(pass, &self.lists[0], &self.halves[to]);
+        }
         {
-            let pass = &mut timer.pass(encoder, "feed");
-            if let Some(drops) = &self.drops {
-                drops.fall(pass, &self.lists[0], &self.halves[to]);
-            }
+            let pass = &mut gpu.compute(encoder, "feed");
             k.feed.run(pass, &d.feed, groups, ALL);
             k.push.run(pass, &d.push, groups, ALL);
         }
         {
-            let pass = &mut timer.pass(encoder, "pressure");
+            let pass = &mut gpu.compute(encoder, "pressure: before");
             k.openings.run(pass, &d.openings, groups, ALL);
             k.sides.run(pass, &d.sides, groups, ALL);
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "pressure: levels");
             d.levels.widen(pass, groups);
             for _ in 0..ROUNDS {
                 d.levels.round(pass, groups);
             }
+        }
+        {
+            let pass = &mut gpu.compute(encoder, "pressure: after");
             k.press.run(pass, &d.press, groups, ALL);
         }
         self.now = to;

@@ -57,7 +57,7 @@ fn all(
         size: [SIDE; 2],
     };
     let colors = [[0., 0., 1.], [1.; 3]];
-    let mut stage = Stage::new(&gpu.device, format);
+    let mut stage = Stage::new(gpu, format);
     stage.draw(&gpu.queue, &mut encoder, &target, eye, colors, lines);
     let none = wgpu::BufferUsages::empty();
     let bits = |rows: &[[f32; 8]]| -> Vec<u32> {
@@ -104,7 +104,7 @@ fn all(
         volumes: volume.as_slice(),
         lights,
     };
-    let mut glow = Glow::new(&gpu.device, format);
+    let mut glow = Glow::new(gpu, format);
     glow.draw(&gpu.queue, &mut encoder, &target, eye, shown);
     let pixels = gpu.buffer("pixels", SIDE * SIDE, wgpu::BufferUsages::empty());
     let copy = wgpu::TexelCopyBufferInfo {

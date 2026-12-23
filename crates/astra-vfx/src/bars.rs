@@ -4,7 +4,7 @@ use crate::document::{Document, Edit};
 use crate::files;
 use crate::look::{self, IconText};
 use crate::view::{Side, picture};
-use crate::window::{LIBRARY, Pane, copy, cut, paste};
+use crate::window::{LIBRARY, PROFILER, Pane, copy, cut, paste};
 use astra::layout::{Extent, SizeHint};
 use astra::reactive::untrack;
 use astra::ui::{
@@ -296,6 +296,11 @@ fn view(d: Document) -> Vec<MenuEntry> {
         item("Show what is selected", move |_| d.focus()),
         MenuEntry::separator(),
         item("Timeline", move |_| l.timeline.update(|v| *v = !*v)).selected(l.timeline.get()),
+        item("Profiler", move |_| {
+            l.full.set(None);
+            l.timeline.set(true);
+            l.lower.set(PROFILER);
+        }),
         item("Settings", move |_| l.details.update(|v| *v = !*v)).selected(l.details.get()),
         item("Library", move |_| {
             l.full.set(None);
