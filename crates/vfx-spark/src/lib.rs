@@ -8,11 +8,13 @@
 
 mod batch;
 mod bolts;
+mod environment;
 mod extent;
 mod pack;
 
 pub use batch::{Appearance, Batch, Instance, Limits, Stats};
 pub use bolts::Bolts;
+pub use environment::{HeightField, Inputs};
 pub use extent::Extent;
 
 use std::collections::VecDeque;

@@ -8,6 +8,7 @@ struct Head {
     strikes: u32,
 }
 struct Strike {
+    aim: vec4f,
     seed: u32,
     age: f32,
     life: f32,
@@ -67,7 +68,7 @@ fn corner(seed: u32, i: u32, all: u32) -> vec2<f32> {
 fn point(l: Limb, t: f32, jagged: f32) -> vec3<f32> {
     var off = vec2(0.);
     var size = 0.3 * jagged * l.long;
-    for (var k = 1u; k <= l.zigzags; k++) {
+    for (var k = 1u; k <= min(8u, l.zigzags); k++) {
         let all = 1u << k;
         let x = t * f32(all);
         let i = min(u32(x), all - 1u);
@@ -107,9 +108,13 @@ fn trunk(s: Strike) -> Limb {
             to = p;
         }
     }
-    let way = select(vec3(0., -1., 0.), (to - from_) / near, near > 1e-6);
+    if s.aim.w > 0. {
+        to = s.aim.xyz;
+        near = distance(to, from_);
+    }
+    let way = select(vec3(0., -1., 0.), (to - from_) / max(near, 1e-6), near > 1e-6);
     var long = near;
-    for (var i = 1u; i < s.bodies; i++) {
+    for (var i = select(1u, 2u, s.aim.w > 0.); i < min(s.bodies, 4096u); i++) {
         let b = bodies[s.body + i];
         if away(b, seen(b, from_)) <= 0. {
             continue;
@@ -127,7 +132,7 @@ fn trunk(s: Strike) -> Limb {
     return Limb(from_, way, max(long, 1e-5), s.seed, 8u);
 }
 fn stopped(s: Strike, p: vec3<f32>) -> bool {
-    for (var i = 1u; i < s.bodies; i++) {
+    for (var i = select(1u, 2u, s.aim.w > 0.); i < min(s.bodies, 4096u); i++) {
         let b = bodies[s.body + i];
         if away(b, seen(b, p)) < 0. {
             return true;

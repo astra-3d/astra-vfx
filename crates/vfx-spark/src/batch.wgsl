@@ -8,7 +8,11 @@ struct Work {
     rows: u32,
     row: u32,
     due: u32,
-    pad: vec2u,
+    side: u32,
+    moving: u32,
+    turn: vec4f,
+    ground: vec4f,
+    axes: vec4f,
 }
 struct Range {
     work: u32,
@@ -39,10 +43,18 @@ fn fly(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lan
     var s: Spark;
     if i >= old {
         s = born(i - old, job.source);
+        if job.moving != 0u {
+            s.place = step_.origin + turned(job.turn, s.place);
+            s.speed = turned(job.turn, s.speed);
+        }
     } else {
         s = sparks[at];
     }
+    let before = s.place;
     s = advance(s, number, vec4f(0.), job.force, job.body);
+    if HAS_GROUND && job.side > 1u && s.age < abs(s.life) {
+        s = contact(job, before, s);
+    }
     sparks[at] = s;
     if job.rows > 0u && (i >= old || job.due != 0u) {
         let start = select(job.row, 0u, i >= old);

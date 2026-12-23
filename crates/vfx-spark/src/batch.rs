@@ -7,7 +7,7 @@ use vfx_plan::{BODIES, FORCES, Frame, PackedBody, Plan, STEP, Strike, whole};
 use wgpu::{BindGroup, Buffer, BufferUsages as Usage};
 
 use crate::{
-    age,
+    HeightField, Inputs, age,
     bolts::{FORK, MAIN, PackedStrike, forks},
     pack::{self, Packed, Step},
 };
@@ -102,7 +102,11 @@ struct Work {
     rows: u32,
     row: u32,
     due: u32,
-    pad: [u32; 2],
+    side: u32,
+    moving: u32,
+    turn: [f32; 4],
+    ground: [f32; 4],
+    axes: [f32; 4],
 }
 
 struct Asset {
@@ -206,6 +210,7 @@ pub struct Batch {
     data: Data,
     published: u32,
     card: Card,
+    grid: Option<(u32, f32)>,
 }
 
 fn table<T: Pod>(gpu: &Gpu, name: &str, count: u32) -> Buffer {
@@ -217,7 +222,7 @@ fn table<T: Pod>(gpu: &Gpu, name: &str, count: u32) -> Buffer {
 }
 
 impl Card {
-    fn new(gpu: &Gpu, limits: Limits, palettes: &[[f32; 4]]) -> Self {
+    fn new(gpu: &Gpu, limits: Limits, palettes: &[[f32; 4]], field: Option<&HeightField>) -> Self {
         let Limits {
             instances,
             pages,
@@ -236,6 +241,12 @@ impl Card {
         let forces = table::<vfx_plan::PackedForce>(gpu, "forces", instances * 8);
         let strikes = table::<PackedStrike>(gpu, "strikes", groups / 4);
         let limbs = table::<[u32; 2]>(gpu, "limbs", groups);
+        let heights = field.map_or(&[0.][..], |f| &f.heights[..]);
+        let land = gpu.upload(
+            "height field",
+            bytemuck::cast_slice(heights),
+            Usage::empty(),
+        );
         let fly = Shader::new(
             gpu,
             "many sparks",
@@ -245,9 +256,10 @@ impl Card {
                 WEIGHT,
                 include_str!("motion.wgsl"),
                 include_str!("batch.wgsl"),
+                include_str!("ground.wgsl"),
             ],
         )
-        .kernel("fly", &[]);
+        .kernel("fly", &[("HAS_GROUND", f64::from(field.is_some()))]);
         let flash = Shader::new(
             gpu,
             "many bolts",
@@ -267,6 +279,7 @@ impl Card {
             (4, all(&forces)),
             (5, all(&ranges)),
             (6, all(&history)),
+            (7, all(&land)),
         ]);
         let bolts = flash.bind(&[
             (1, all(&lines)),
@@ -330,6 +343,16 @@ impl Batch {
     /// Make all pipelines and buffers before playback. Plans must fit the live profile.
     /// Returns None if the limits or the plan shapes are unsupported.
     pub fn new(gpu: &Gpu, plans: &[Arc<Plan>], limits: Limits) -> Option<Self> {
+        Self::with_ground(gpu, plans, limits, None)
+    }
+
+    /// Upload one immutable surface for the batch. Only slots that request it collide.
+    pub fn with_ground(
+        gpu: &Gpu,
+        plans: &[Arc<Plan>],
+        limits: Limits,
+        ground: Option<&HeightField>,
+    ) -> Option<Self> {
         let Limits {
             instances,
             pages,
@@ -417,7 +440,8 @@ impl Batch {
                 free: (0..pages).rev().collect(),
                 paths: (0..trails).rev().collect(),
             },
-            card: Card::new(gpu, limits, &colors),
+            card: Card::new(gpu, limits, &colors, ground),
+            grid: ground.map(|g| (g.side, g.cell)),
         })
     }
 
@@ -470,6 +494,12 @@ impl Batch {
     /// Like update, but leave the draw list unpublished until the caller
     /// decides which ranges it needs. Motion is independent of that choice.
     pub fn advance(&mut self, requests: &[Instance]) -> Stats {
+        self.advance_with(requests, &[])
+    }
+
+    /// Take one step with controls indexed by slot. Missing slots use defaults.
+    /// Supply a matching sample for every replayed step of a moving source.
+    pub fn advance_with(&mut self, requests: &[Instance], controls: &[Inputs]) -> Stats {
         self.published = 0;
         let mut stats = Stats::default();
         let d = &mut self.data;
@@ -494,7 +524,15 @@ impl Batch {
                 stats.dropped += 1;
                 continue;
             };
+            let input = controls
+                .get(request.slot as usize)
+                .copied()
+                .unwrap_or_default();
             if state.requested
+                || (input.ground.is_some() && self.grid.is_none())
+                || (asset.plan.bolts.is_empty() && input.aim.is_some())
+                || (!asset.plan.bolts.is_empty()
+                    && (input.ground.is_some() || input.source.is_some()))
                 || request.target == 0
                 || request.target > u32::MAX - 3601
                 || asset.plan.steps.is_some_and(|end| request.target > end)
@@ -548,7 +586,20 @@ impl Batch {
                         stats.behind |= state.step < request.target;
                         stats.points += state.count;
                         if advance && state.count > 0 {
-                            state.work = Some(d.work.len() as u32 - 1);
+                            let at = d.work.len() - 1;
+                            let work = &mut d.work[at];
+                            if let Some(source) = input.source {
+                                work.params.origin = source.shift;
+                                work.turn = source.turn;
+                                work.moving = 1;
+                            }
+                            if let (Some(frame), Some((side, cell))) = (input.ground, self.grid) {
+                                work.side = side;
+                                work.ground[..3].copy_from_slice(&frame.shift);
+                                work.axes = frame.turn;
+                                work.params.cell = cell;
+                            }
+                            state.work = Some(at as u32);
                         }
                         true
                     } else {
@@ -558,7 +609,14 @@ impl Batch {
                     false
                 }
             } else {
-                d.bolts(asset, state, request, self.limits.lines)
+                let first = d.strikes.len();
+                let ok = d.bolts(asset, state, request, self.limits.lines);
+                if let Some([x, y, z]) = input.aim {
+                    for strike in &mut d.strikes[first..] {
+                        strike.aim = [x, y, z, 1.];
+                    }
+                }
+                ok
             };
             if admitted {
                 stats.running += 1;
@@ -727,7 +785,11 @@ impl Data {
             rows: room.rows,
             row,
             due: u32::from(since == 0),
-            pad: [0; 2],
+            side: 0,
+            moving: 0,
+            turn: [0.; 4],
+            ground: [0.; 4],
+            axes: [0.; 4],
         };
         Some(Prepared {
             step,
@@ -812,6 +874,7 @@ impl Data {
             .extend(s.ends.iter().chain(&s.colliders).map(PackedBody::new));
         let index = self.strikes.len() as u32;
         self.strikes.push(PackedStrike {
+            aim: [0.; 4],
             seed,
             age,
             life: s.life,

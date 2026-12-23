@@ -153,6 +153,15 @@ fn batched_lightning_matches_the_original() {
             .unwrap(),
         gpu.read_first(&lines.data, lines.count * 8).unwrap()
     );
+    let aim = [3., 2., -1.];
+    let control = vfx_spark::Inputs::default().aim(aim).unwrap();
+    let stats = batch.advance_with(&[instance(0, 0, 6)], &[control]);
+    assert_eq!(stats.pieces, lines.count);
+    let points = gpu.read_first(batch.groups().lines, 256 * 8).unwrap();
+    for (i, expected) in aim.into_iter().enumerate() {
+        let end = f32::from_bits(points[255 * 8 + 4 + i]);
+        assert!((end - expected).abs() < 0.0001, "end {end}");
+    }
 }
 
 #[test]
@@ -217,4 +226,53 @@ fn waking_reconstructs_birth_numbers_points_and_history() {
     let heads = batch.publish(|range| range.part == 0);
     assert!(heads > 0 && heads < all);
     assert_eq!(snapshot(&batch), expected);
+}
+
+#[test]
+fn a_fast_point_hits_the_first_slope_even_when_it_ends_above_ground() {
+    use vfx_spark::{HeightField, Inputs};
+    let (gpu, _) = Gpu::headless().unwrap();
+    let grid = HeightField::new(9, 1., |x, _| Some(if x == 4 { 2. } else { 0. })).unwrap();
+    let limits = Limits {
+        instances: 1,
+        pages: 4,
+        lines: 0,
+        trails: 0,
+    };
+    let mut batch = Batch::with_ground(&gpu, &[particles(600., 0.)], limits, Some(&grid)).unwrap();
+    let turn = [0., 0., 0., 1.];
+    let frame = Inputs::default().ground([0.; 3], turn).unwrap();
+    batch.update(&[instance(0, 0, 1)]);
+    let records = batch.groups();
+    let first = gpu.read_first(records.ranges, 8).unwrap()[2] as u64;
+    let start: [f32; 8] = [2., 1., 3.5, 0., 240., 0., 0., 0.14];
+    gpu.queue
+        .write_buffer(records.points, first * 32, bytemuck::bytes_of(&start));
+    let moved = frame.source([6., 3., 4.], turn).unwrap();
+    let stats = batch.advance_with(&[instance(0, 0, 2)], &[moved]);
+    assert_eq!(stats.dispatches, 1);
+    batch.publish(|_| true);
+    let points = gpu.read(batch.groups().points).unwrap();
+    let old = first as usize * 8;
+    let x = f32::from_bits(points[old]);
+    assert!((x - 3.5).abs() < 0.01, "hit at {x}");
+    assert!(f32::from_bits(points[old + 1]) >= 0.99);
+    assert!(f32::from_bits(points[old + 4]) <= 0.);
+    let new = gpu.read_first(batch.groups().ranges, 8).unwrap();
+    assert_eq!(new[3], 20);
+    for i in (new[2] + 10)..(new[2] + 20) {
+        assert!(f32::from_bits(points[i as usize * 8]) > 5.);
+    }
+}
+
+#[test]
+fn field_and_pose_inputs_reject_invalid_values_before_upload() {
+    use vfx_spark::{HeightField, Inputs};
+    assert!(HeightField::new(514, 1., |_, _| panic!()).is_none());
+    assert!(HeightField::new(2, 1., |_, _| None).is_none());
+    assert!(HeightField::new(2, 1., |_, _| Some(f32::NAN)).is_none());
+    let controls = Inputs::default();
+    assert!(controls.aim([f32::INFINITY; 3]).is_none());
+    assert!(controls.source([0.; 3], [0.; 4]).is_none());
+    assert!(controls.ground([0.; 3], [0., f32::NAN, 0., 1.]).is_none());
 }

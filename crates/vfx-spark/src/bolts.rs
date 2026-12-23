@@ -42,6 +42,7 @@ struct Storm {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct PackedStrike {
+    pub(super) aim: [f32; 4],
     pub(super) seed: u32,
     pub(super) age: f32,
     pub(super) life: f32,
@@ -144,6 +145,7 @@ impl Storm {
             let first = bodies.len() as u32;
             bodies.extend(s.ends.iter().chain(&s.colliders).map(PackedBody::new));
             PackedStrike {
+                aim: [0.; 4],
                 seed: s.seed,
                 age: s.age(steps).unwrap_or(s.life),
                 life: s.life,

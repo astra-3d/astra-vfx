@@ -133,3 +133,15 @@ tenth step for 300 instances with 200,000 living points and one force took
 the CPU (median / p99 / worst). This is simulation only with two fixed plans,
 no drawing or window. The machine was 93.8% CPU idle and reported 0% GPU
 use just before the run. These times do not include game scheduling.
+
+## Optional scene inputs
+
+Batch::with_ground accepts one fixed grid with 2 to 513 vertices per side.
+Inputs::ground maps the local simulation to that grid. The first contact
+reflects the point by its bounce setting and ends the step at the surface.
+Points outside the grid or travelling more than seven grid intervals in
+combined horizontal distance per step retire. There is no second bounce
+in that step. Inputs::source affects births only. Inputs::aim replaces the
+lightning end shape, preserving the authored colliders. The host must
+supply the original inputs for each replayed step. The editor needs no
+engine dependency and its default paths use no external surface.

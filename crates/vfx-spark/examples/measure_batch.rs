@@ -104,7 +104,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 // the shortest life exceeds ten steps. Check the records outside timing.
 fn live(gpu: &Gpu) -> Result<(), Box<dyn std::error::Error>> {
     let plans = [asset(0, 4020., true), asset(1, 3960., true)];
-    let mut batch = Batch::new(gpu, &plans, Limits::default()).unwrap();
+    let ground = std::env::args().any(|a| a == "--ground");
+    let field = ground.then(|| {
+        vfx_spark::HeightField::new(513, 2., |x, z| Some(((x + z) % 3) as f32 * 0.02)).unwrap()
+    });
+    let mut batch = Batch::with_ground(gpu, &plans, Limits::default(), field.as_ref()).unwrap();
+    let mut controls = Vec::new();
+    if ground {
+        println!("513 by 513 height field, 2 metre spacing");
+        for slot in 0..300 {
+            let offset = [
+                8. + (slot % 20) as f32 * 48.,
+                0.1,
+                8. + (slot / 20) as f32 * 48.,
+            ];
+            controls.push(
+                vfx_spark::Inputs::default()
+                    .ground(offset, [0., 0., 0., 1.])
+                    .unwrap(),
+            );
+        }
+    }
     let mut requests: Vec<_> = (0..300)
         .map(|slot| Instance {
             slot,
@@ -124,7 +144,8 @@ fn live(gpu: &Gpu) -> Result<(), Box<dyn std::error::Error>> {
                     request.target = step;
                 }
                 let begin = Instant::now();
-                let stats = batch.update(&requests);
+                let stats = batch.advance_with(&requests, &controls);
+                batch.publish(|_| true);
                 let elapsed = begin.elapsed();
                 assert_eq!(stats.dispatches, 1);
                 if step == 10 {
