@@ -2,7 +2,7 @@
 
 use crate::document::Document;
 use crate::player::{Moment, Solvers};
-use crate::profile::{ENDLESS, MOST};
+use crate::profile::MOST;
 use crate::view::whole;
 use astra::ui::EventCx;
 use astra::widgets::Dialog;
@@ -11,28 +11,31 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use vfx_draw::{Eye, Shown};
-use vfx_export::{Fit, Sheet, Shots};
+use vfx_export::{Fit, Sheet, Shot, Shots, mix};
 use vfx_gpu::Gpu;
 use vfx_model::{Effect, Holds, Kind, Node, NodeId, Numbers};
-use vfx_plan::Plan;
+use vfx_plan::{Plan, STEP};
 
 /// Pixels along each side of the pictures that only tell where everything is.
 const SMALL: u32 = 160;
 
-/// The settings of a *Picture Sheet*: columns, rows, and pixels along a frame.
-fn sheet_of(effect: &Effect, node: Option<NodeId>) -> [u32; 3] {
+/// The settings of a *Picture Sheet*: columns, rows, and pixels along a frame, and the seconds
+/// of a loop.
+fn sheet_of(effect: &Effect, node: Option<NodeId>) -> ([u32; 3], f32) {
     let sheets = effect.nodes().iter().filter(|n| n.kind() == Kind::Sheet);
     let mut sheets = sheets.filter(|n| node.map_or(!n.off, |id| n.id() == id));
     let id = sheets.next().map(Node::id);
     let numbers = Numbers::at(effect, 0.);
-    ["columns", "rows", "size"].map(|key| {
+    let number = |key| {
         let default = || match Kind::Sheet.property(key)?.holds {
             Holds::Number { default, .. } => Some(default),
             _ => None,
         };
         let set = id.and_then(|id| numbers.get(id, key)).or_else(default);
-        set.unwrap_or(1.).round().max(1.) as u32
-    })
+        set.unwrap_or(1.)
+    };
+    let whole = ["columns", "rows", "size"].map(|key| number(key).round().max(1.) as u32);
+    (whole, number("loop"))
 }
 
 /// Writes a picture sheet, seen from the side that `way` tells around the upright axis and
@@ -45,27 +48,32 @@ pub fn sheet(
     done: &AtomicU32,
 ) -> Result<String, String> {
     let failed = |e: vfx_gpu::GpuError| e.to_string();
-    let [columns, rows, side] = sheet_of(effect, node);
+    let ([columns, rows, side], seconds) = sheet_of(effect, node);
     let mut sheet = Sheet::new([columns, rows], side)?;
     let plan = Arc::new(Plan::new(effect));
     let (gpu, _) = Gpu::headless().map_err(failed)?;
-    let steps = plan.steps.unwrap_or(ENDLESS).clamp(1, MOST);
     let frames = sheet.frames();
-    // The first frame shows the first step, and the last one the last.
-    let step = |frame: u32| 1 + (steps - 1) * frame / (frames - 1).max(1);
+    let (shots, rate, ends) = if let Some(steps) = plan.steps {
+        let steps = steps.clamp(1, MOST);
+        let rate = frames as f32 / (steps as f32 * STEP);
+        (Shot::once(steps, frames), rate, "")
+    } else {
+        let (shots, apart) = Shot::looping((seconds / STEP).round() as u32, frames);
+        (
+            shots,
+            1. / (apart as f32 * STEP),
+            ", begins again without a jump",
+        )
+    };
     let mut eye = whole(&plan);
     if let Some([yaw, pitch]) = way {
         (eye.yaw, eye.pitch) = (yaw, pitch);
     }
     let take = |side: u32, half: u32, eye: Eye, add: &mut dyn FnMut(&[[f32; 4]])| {
         let mut solvers = Solvers::new(gpu.clone()).without_going_back();
-        let mut shots = Shots::new(&gpu, side);
-        for frame in 0..frames {
-            let to = Moment {
-                run: 0,
-                step: step(frame),
-            };
-            let r = solvers.go(&plan, to, true, true);
+        let mut camera = Shots::new(&gpu, side);
+        let mut shoot = |step| {
+            let r = solvers.go(&plan, Moment { run: 0, step }, true, true);
             let shown = Shown {
                 points: &r.points,
                 lines: &r.lines,
@@ -74,8 +82,23 @@ pub fn sheet(
                 lights: &r.lights,
                 stage: None,
             };
-            add(&shots.take(eye, shown).map_err(failed)?);
-            done.store(half * 50 + frame * 50 / frames, Ordering::Relaxed);
+            camera.take(eye, shown).map_err(failed)
+        };
+        // Those before the loop come first, as time only goes on.
+        let mixed = shots.iter().filter_map(|s| s.mixed);
+        let mixed: Result<Vec<_>, _> = mixed
+            .map(|(step, share)| Ok::<_, String>((shoot(step)?, share)))
+            .collect();
+        let mut mixed = mixed?.into_iter();
+        for (frame, shot) in shots.iter().enumerate() {
+            let mut picture = shoot(shot.step)?;
+            if shot.mixed.is_some()
+                && let Some((other, share)) = mixed.next()
+            {
+                mix(&mut picture, &other, share);
+            }
+            add(&picture);
+            done.store(half * 50 + frame as u32 * 50 / frames, Ordering::Relaxed);
         }
         Ok::<_, String>(())
     };
@@ -88,7 +111,7 @@ pub fn sheet(
     let [width, height] = sheet.size();
     write_png(path, [width, height], sheet.pixels())?;
     Ok(format!(
-        "Saved {}: {columns} × {rows} frames, {width} × {height} pixels",
+        "Saved {}: {columns} × {rows} frames, {width} × {height} pixels, {rate:.0} frames a second{ends}",
         path.display()
     ))
 }
@@ -145,7 +168,7 @@ pub fn ask_for_sheet(cx: &mut EventCx<'_>, document: Document, node: Option<Node
         return document.tell("A picture sheet is being written already.");
     }
     let effect = (*document.effect()).clone();
-    let [columns, rows, side] = sheet_of(&effect, node);
+    let ([columns, rows, side], _) = sheet_of(&effect, node);
     // What cannot work is said before asking for a name.
     if let Err(e) = Sheet::new([columns, rows], side) {
         return Dialog::error(cx, &e);

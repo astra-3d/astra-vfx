@@ -580,6 +580,7 @@ kinds! {
             number(("columns", "Columns", ""), 8., (1., 64.), "How many frames lie next to each other."),
             number(("rows", "Rows", ""), 8., (1., 64.), "How many frames lie below each other."),
             number(("size", "Frame size", "px"), 256., (16., 4096.), "The width and height of a frame."),
+            number(("loop", "Loop", "s"), 2., (0.1, 10.), "For an effect without an end: after about how long it begins again, without a jump."),
         ],
     };
 }

@@ -290,3 +290,4 @@ Writes the frames next to each other into one picture, as games use them.
 | Columns | 8 | 1 to 64 | How many frames lie next to each other. |
 | Rows | 8 | 1 to 64 | How many frames lie below each other. |
 | Frame size | 256 px | 16 to 4096 | The width and height of a frame. |
+| Loop | 2 s | 0.1 to 10 | For an effect without an end: after about how long it begins again, without a jump. |
