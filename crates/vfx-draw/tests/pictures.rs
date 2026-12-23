@@ -1,6 +1,6 @@
 //! Draws small pictures and looks at their pixels.
 use vfx_draw::{Eye, Glow, Light, Line, Shine, Shown, Stage, Target, Vec3};
-use vfx_gpu::{Gpu, Lines, Points, Volume};
+use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
 
 /// One for all tests: some drivers do not survive that many are opened and closed at once.
 fn card() -> &'static Gpu {
@@ -23,6 +23,38 @@ fn picture(eye: Eye, lines: &[Line], sparks: &[[f32; 8]]) -> Vec<[u8; 4]> {
 fn shining(eye: Eye, lines: &[Line], sparks: &[[f32; 8]], pieces: &[[f32; 8]]) -> Vec<[u8; 4]> {
     all(eye, lines, sparks, pieces, None, &[])
 }
+/// A ball of liquid with a radius of 3 m in the middle, red or clear, before these lines.
+fn liquid(eye: Eye, lines: &[Line], is_painted: bool, light: Light) -> Vec<[u8; 4]> {
+    let gpu = card();
+    let none = wgpu::BufferUsages::empty();
+    let half = |v: f32| u32::from(half_bits(v));
+    let mut map = vec![0; 64 * 64 * 64];
+    let place = 32 + 64 * (32 + 64 * 32);
+    map[place] = 1;
+    let mut shown = vec![0_u32; (64 * 64 * 64 + 512) / 32];
+    for bit in [place, 64 * 64 * 64 + 4 + 8 * (4 + 8 * 4)] {
+        shown[bit / 32] |= 1 << (bit % 32);
+    }
+    let skin = (0..512).map(|i| {
+        let c = [i % 8, i / 8 % 8, i / 64].map(|v| v as f32 - 3.5);
+        half((Vec3::from(c).length() - 3.).min(1.5))
+    });
+    let red = is_painted.then(|| gpu.upload("paint", &[0xff00_00ff; 512], none));
+    let surface = Surface {
+        map: gpu.upload("map", &map, none),
+        places: gpu.upload("places", &[place as u32], none),
+        skin: gpu.upload("skin", &skin.collect::<Vec<_>>(), none),
+        shown: gpu.upload("shown", &shown, none),
+        parts: gpu.upload("parts", &[u32::MAX; 2], none),
+        spray: gpu.buffer("spray", 5, none),
+        count: gpu.buffer("count", 11, wgpu::BufferUsages::INDIRECT),
+        paints: gpu.buffer("paints", 256, wgpu::BufferUsages::UNIFORM),
+        paint: red,
+        cell: 1.,
+        origin: [-260.; 3],
+    };
+    draw(eye, lines, &[], &[], None, &[light], &[surface])
+}
 /// And with a block of 8 × 8 × 8 m around the middle, evenly full of smoke and flame, and with
 /// lights that shine on it.
 fn all(
@@ -32,6 +64,17 @@ fn all(
     pieces: &[[f32; 8]],
     fog: Option<[f32; 2]>,
     lights: &[Light],
+) -> Vec<[u8; 4]> {
+    draw(eye, lines, sparks, pieces, fog, lights, &[])
+}
+fn draw(
+    eye: Eye,
+    lines: &[Line],
+    sparks: &[[f32; 8]],
+    pieces: &[[f32; 8]],
+    fog: Option<[f32; 2]>,
+    lights: &[Light],
+    surfaces: &[Surface],
 ) -> Vec<[u8; 4]> {
     let gpu = card();
     let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -101,7 +144,8 @@ fn all(
         }
     });
     let shown = Shown {
-        surfaces: &[],
+        surfaces,
+        stage: Some(&stage),
         points: points.as_slice(),
         lines: lines.as_slice(),
         volumes: volume.as_slice(),
@@ -214,12 +258,16 @@ fn a_line_looks_the_same_in_one_piece_and_in_many() {
     assert!(off.max().unwrap() <= 3);
 }
 
-/// The bits of 0 or a number from 0.001 to 60 000 as a float of 16 bits.
+/// The bits of 0 or a number from 0.001 to 60 000, or below 0, as a float of 16 bits.
 fn half_bits(v: f32) -> u16 {
-    if v == 0. {
-        return 0;
+    let sign = if v < 0. { 0x8000 } else { 0 };
+    let v = v.abs();
+    // Below this it would need another form, and it does not matter here.
+    if v < 1e-4 {
+        return sign;
     }
-    ((v.to_bits() >> 13) - ((127 - 15) << 10)) as u16
+    let bits = v.to_bits();
+    sign | ((((bits >> 23) - 112) << 10) | ((bits >> 13) & 0x3ff)) as u16
 }
 #[test]
 fn smoke_hides_what_is_behind_and_fire_glows() {
@@ -286,4 +334,61 @@ fn lamps_and_the_sun_light_smoke() {
     let red = lit(Shine::Lamp(to_eye * 7.), [600., 0., 0.]);
     assert!(red[0] > sunny[0] + 30, "{red:?} {sunny:?}");
     assert!((red[1] - sunny[1]).abs() < 10, "{red:?} {sunny:?}");
+}
+#[test]
+fn liquid_covers_bends_and_throws_a_shadow() {
+    let eye = Eye {
+        yaw: 0.,
+        pitch: 0.,
+        distance: 14.,
+        target: Vec3::ZERO,
+    };
+    let to_eye = (eye.position() - eye.target).normalize();
+    let aside = to_eye.cross(Vec3::Y).normalize();
+    let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
+    let sun = |way| Light {
+        shine: Shine::Sun(way),
+        color: [6.; 3],
+    };
+    // A line behind it, a little off the middle.
+    let place = aside * 1.5 - to_eye * 8.;
+    let green = Line {
+        ends: [place - Vec3::Y * 9., place + Vec3::Y * 9.],
+        color: [0, 255, 0, 255],
+    };
+    let row = |pixels: &[[u8; 4]]| {
+        let from = middle - SIDE as usize / 2 - 4 * SIDE as usize;
+        let row = &pixels[from..from + SIDE as usize];
+        row.iter().position(|p| p[1] > p[2].max(p[0]))
+    };
+    let alone = row(&picture(eye, &[green], &[]));
+    assert!(alone.is_some());
+    let red = liquid(eye, &[green], true, sun((to_eye + Vec3::Y).normalize()));
+    let [r, g, b, _] = red[middle].map(i32::from);
+    assert!(r > g.max(b) + 60, "{:?}", red[middle]);
+    assert_eq!(row(&red), None, "paint hides the line");
+    assert_ne!(
+        row(&liquid(
+            eye,
+            &[green],
+            false,
+            sun((to_eye + Vec3::Y).normalize())
+        )),
+        alone
+    );
+    // From above, the sun low from the left darkens the floor on the right only.
+    let above = Eye {
+        pitch: 0.9,
+        distance: 24.,
+        ..eye
+    };
+    let light = sun((aside + Vec3::Y * 0.3).normalize());
+    let (with, without) = (liquid(above, &[], true, light), picture(above, &[], &[]));
+    let differs = |x: usize| {
+        let at = middle + x - SIDE as usize / 2;
+        i32::from(without[at][2]) - i32::from(with[at][2])
+    };
+    let sides = [16, SIDE as usize - 16].map(differs);
+    println!("{sides:?}");
+    assert!((sides[0] - sides[1]).abs() > 40, "{sides:?}");
 }

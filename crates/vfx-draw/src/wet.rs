@@ -15,7 +15,7 @@ struct Look {
     origin: [f32; 3],
     cell: f32,
     sun: [f32; 3],
-    is_painted: u32,
+    kind: u32,
     sun_color: [f32; 4],
     sky_color: [f32; 4],
 }
@@ -102,20 +102,21 @@ impl Wet {
         }
     }
     /// Uploads how `surfaces` are seen in a picture of so many pixels, and gives what drawing
-    /// them needs, the farthest first. `hides` is for telling what is behind them.
+    /// them needs, the farthest first. `behind` is a picture of what clear ones bend, or nothing
+    /// for telling what is behind them.
     pub fn prepare(
         &mut self,
         gpu: &Gpu,
         size: [u32; 2],
         eye: Eye,
         (surfaces, lights): (&[Surface], &[Light]),
-        hides: bool,
+        behind: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
     ) -> Vec<Seen> {
         let [position, right, up, forward] = eye.vectors(size);
         let (way, light) = sun(lights);
         // Smoke sends back only a part of what falls on it, and a surface nearly all of it.
         let [r, g, b] = light.map(|v| v * 0.3);
-        let looks = &mut self.looks[usize::from(hides)];
+        let looks = &mut self.looks[usize::from(behind.is_none())];
         while looks.len() < surfaces.len() {
             let words = size_of::<Look>() as u32 / 4;
             looks.push(gpu.buffer("look of liquid", words, Usage::UNIFORM));
@@ -129,13 +130,20 @@ impl Wet {
                 origin: s.origin,
                 cell: s.cell,
                 sun: way.to_array(),
-                is_painted: s.paint.is_some().into(),
+                // Without a picture of what is behind there is a single pixel.
+                kind: match (&s.paint, behind) {
+                    (Some(_), _) => 1,
+                    (None, Some((view, _))) if view.texture().width() > 1 => 2,
+                    _ => 0,
+                },
                 sun_color: [r, g * 0.94, b * 0.84, 1.],
                 sky_color: [r * 0.16, g * 0.2, b * 0.26, 1.],
             };
             gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&look));
             let paint = s.paint.as_ref().unwrap_or(&self.clear);
-            let bind = |pipeline: &wgpu::RenderPipeline, buffers: &[(u32, &wgpu::Buffer)]| {
+            let bind = |pipeline: &wgpu::RenderPipeline,
+                        buffers: &[(u32, &wgpu::Buffer)],
+                        others: &[wgpu::BindGroupEntry<'_>]| {
                 let entries = buffers
                     .iter()
                     .map(|(binding, buffer)| wgpu::BindGroupEntry {
@@ -145,22 +153,33 @@ impl Wet {
                 gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("liquid"),
                     layout: &pipeline.get_bind_group_layout(0),
-                    entries: &entries.collect::<Vec<_>>(),
+                    entries: &entries.chain(others.iter().cloned()).collect::<Vec<_>>(),
                 })
             };
             let look = (0, &*buffer);
             let (map, skin, shown) = ((1, &s.map), (2, &s.skin), (4, &s.shown));
             let parts = (8, &s.parts);
-            let group = if hides {
-                Seen {
-                    surface: bind(&self.hide, &[look, map, skin, shown, parts]),
-                    spray: None,
-                }
-            } else {
+            let group = if let Some((view, sampler)) = behind {
+                let picture = [
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ];
+                let buffers = [look, map, skin, (3, paint), shown, parts];
                 let balls = [look, (5, &s.spray), (6, &s.count), (7, &s.paints)];
                 Seen {
-                    surface: bind(&self.draw, &[look, map, skin, (3, paint), shown, parts]),
-                    spray: Some((bind(&self.ball, &balls), s.count.clone())),
+                    surface: bind(&self.draw, &buffers, &picture),
+                    spray: Some((bind(&self.ball, &balls, &[]), s.count.clone())),
+                }
+            } else {
+                Seen {
+                    surface: bind(&self.hide, &[look, map, skin, shown, parts], &[]),
+                    spray: None,
                 }
             };
             let middle = glam::Vec3::from(s.origin) + 256. * s.cell;

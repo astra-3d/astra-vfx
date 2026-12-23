@@ -40,6 +40,7 @@ struct Instance {
 }
 
 /// The empty stage: a background, a floor with a grid, and lines.
+#[derive(Debug)]
 pub struct Stage {
     gpu: Gpu,
     uniforms: wgpu::Buffer,
@@ -47,6 +48,7 @@ pub struct Stage {
     floor: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     lines: wgpu::Buffer,
+    count: u32,
 }
 impl Stage {
     /// For pictures of this format, whose colours are written as they are.
@@ -138,6 +140,7 @@ impl Stage {
             floor,
             line,
             lines: Self::room(device, 1024),
+            count: 0,
         }
     }
     fn room(device: &wgpu::Device, lines: usize) -> wgpu::Buffer {
@@ -189,16 +192,21 @@ impl Stage {
             self.lines = Self::room(&self.gpu.device, lines.len().next_power_of_two());
         }
         queue.write_buffer(&self.lines, 0, bytes);
+        self.count = lines.len() as u32;
+        self.record(encoder, target.view);
+    }
+    /// Draws what [`Self::draw`] did once more, on another picture of the same size.
+    pub(crate) fn record(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        let views = [(target.view, black)];
+        let views = [(view, black)];
         let mut pass = self.gpu.draw(encoder, "floor and outlines", views);
         pass.set_bind_group(0, &self.group, &[]);
         pass.set_pipeline(&self.floor);
         pass.draw(0..3, 0..1);
-        if !lines.is_empty() {
+        if self.count > 0 {
             pass.set_pipeline(&self.line);
             pass.set_vertex_buffer(0, self.lines.slice(..));
-            pass.draw(0..4, 0..lines.len() as u32);
+            pass.draw(0..4, 0..self.count);
         }
     }
 }

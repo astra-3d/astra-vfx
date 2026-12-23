@@ -272,6 +272,7 @@ fn stage(document: Document) -> Element {
                     volumes: &r.volumes,
                     surfaces: &r.surfaces,
                     lights: &r.lights,
+                    stage: Some(&d.stage),
                 };
                 d.glow.draw(queue, encoder, &target, eye, shown);
             }

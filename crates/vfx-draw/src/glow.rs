@@ -3,7 +3,7 @@ use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
 
 use crate::fog::{Fog, Light};
 use crate::wet::Wet;
-use crate::{Eye, Target};
+use crate::{Eye, Stage, Target};
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// How often the picture is halved to spread light.
@@ -43,6 +43,8 @@ pub struct Shown<'a> {
     pub surfaces: &'a [Surface],
     /// What shines on smoke.
     pub lights: &'a [Light],
+    /// What was drawn on the target before. Clear liquid bends it, and does not without.
+    pub stage: Option<&'a Stage>,
 }
 
 /// Draws particles and lines that shine, smoke and fire, on top of what is there.
@@ -59,6 +61,7 @@ pub struct Glow {
     /// The same for liquids.
     wet: Option<Wet>,
     sampler: wgpu::Sampler,
+    format: wgpu::TextureFormat,
     looks: Vec<wgpu::Buffer>,
     pictures: Option<Pictures>,
 }
@@ -75,6 +78,8 @@ struct Pictures {
     fog: (wgpu::TextureView, wgpu::BindGroup),
     /// Where smoke hides what is behind it.
     hidden: wgpu::TextureView,
+    /// The stage alone. Only made once there is clear liquid.
+    behind: Option<wgpu::TextureView>,
     /// One pixel, which is never drawn on.
     nothing: wgpu::TextureView,
 }
@@ -158,32 +163,39 @@ impl Glow {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
+            format,
             looks: Vec::new(),
             pictures: None,
         }
     }
 
+    /// A picture whose sides are halved so often.
+    fn picture(
+        &self,
+        size: [u32; 2],
+        halved: usize,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::TextureView {
+        let [width, height] = size.map(|v| (v >> halved).max(1));
+        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("light"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        texture.create_view(&Default::default())
+    }
     fn pictures(&self, size: [u32; 2]) -> Pictures {
-        let picture = |i: usize| {
-            let [width, height] = size.map(|v| (v >> i).max(1));
-            let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("light"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: LIGHT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            texture.create_view(&Default::default())
-        };
+        let picture = |i: usize| self.picture(size, i, LIGHT);
         let views: Vec<_> = (0..=HALVES).map(picture).collect();
         let bind = |pipeline: &wgpu::RenderPipeline, views: &[(u32, &wgpu::TextureView)]| {
             let mut entries = vec![wgpu::BindGroupEntry {
@@ -214,6 +226,7 @@ impl Glow {
             views,
             fog: (fog, fog_data),
             hidden: picture(1),
+            behind: None,
             nothing: picture(31),
         }
     }
@@ -235,6 +248,7 @@ impl Glow {
             volumes,
             surfaces,
             lights,
+            stage,
         } = shown;
         let is_dark = points.iter().all(|p| p.count == 0) && lines.iter().all(|l| l.count == 0);
         if is_dark && volumes.is_empty() && surfaces.is_empty() {
@@ -243,6 +257,19 @@ impl Glow {
         let size = target.size.map(|v| v.max(1));
         if self.pictures.as_ref().is_none_or(|p| p.size != size) {
             self.pictures = Some(self.pictures(size));
+        }
+        // Clear liquid shows it bent, and a picture cannot be read while it is drawn on.
+        let stage = stage.filter(|_| surfaces.iter().any(|s| s.paint.is_none()));
+        if let Some(stage) = stage {
+            if self.pictures.as_ref().is_some_and(|p| p.behind.is_none()) {
+                let picture = self.picture(size, 0, self.format);
+                if let Some(p) = &mut self.pictures {
+                    p.behind = Some(picture);
+                }
+            }
+            if let Some(view) = self.pictures.as_ref().and_then(|p| p.behind.as_ref()) {
+                stage.record(encoder, view);
+            }
         }
         let Some(pictures) = &self.pictures else {
             return;
@@ -262,10 +289,12 @@ impl Glow {
         let mut wet = Vec::new();
         if !surfaces.is_empty() {
             let liquid = self.wet.get_or_insert_with(|| Wet::new(&self.gpu, LIGHT));
-            wet = liquid.prepare(&self.gpu, size, eye, (surfaces, lights), false);
+            let behind = stage.and(pictures.behind.as_ref());
+            let behind = (behind.unwrap_or(&pictures.nothing), &self.sampler);
+            wet = liquid.prepare(&self.gpu, size, eye, (surfaces, lights), Some(behind));
             if !is_dark {
                 let half = size.map(|v| (v / 2).max(1));
-                let groups = liquid.prepare(&self.gpu, half, eye, (surfaces, lights), true);
+                let groups = liquid.prepare(&self.gpu, half, eye, (surfaces, lights), None);
                 let load = if volumes.is_empty() {
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
                 } else {

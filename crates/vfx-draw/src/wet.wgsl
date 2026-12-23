@@ -8,7 +8,8 @@ struct Look {
     origin: vec3<f32>,
     cell: f32,
     sun: vec3<f32>,
-    is_painted: u32,
+    // 1 if it is painted, 2 if it is clear and there is a picture of what is behind.
+    kind: u32,
     sun_color: vec4<f32>,
     sky_color: vec4<f32>,
 }
@@ -18,6 +19,8 @@ struct Look {
 @group(0) @binding(3) var<storage, read> paint: array<u32>;
 @group(0) @binding(4) var<storage, read> shown: array<u32>;
 @group(0) @binding(8) var<storage, read> parts: array<u32>;
+@group(0) @binding(9) var behind: texture_2d<f32>;
+@group(0) @binding(10) var smooth_: sampler;
 
 const NONE = 0xffffffffu;
 // How far from the surface it is where nothing is known.
@@ -224,12 +227,49 @@ fn paint_at(p: vec3<f32>) -> vec3<f32> {
     return sum.rgb / max(sum.a, 1e-4);
 }
 
+// What clear liquid lets through from the stage: a ray bends as it enters and as it leaves, and
+// goes on to the floor. Gives light, so that developing it makes the same colour again.
+fn stage_behind(p: vec3<f32>, inwards: vec3<f32>, long: f32) -> vec3<f32> {
+    let q = p + inwards * long;
+    let outwards = refract(inwards, -upright(q), 1.33);
+    // Where it would be sent back inside, it is taken as going straight on.
+    let way = select(inwards, outwards, any(outwards != vec3(0.)));
+    let floor_ = -look.origin.y / look.cell;
+    let down = (floor_ - q.y) / select(way.y, -1e-6, abs(way.y) < 1e-6);
+    let far = select(4000., min(down, 4000.), down > 0.);
+    let to = q + way * far - eye_at();
+    let ahead = dot(to, look.forward.xyz);
+    if ahead < 1e-3 {
+        return vec3(0.);
+    }
+    let at = vec2(dot(to, look.right.xyz) / look.right.w, dot(to, look.up.xyz) / look.position.w) / ahead;
+    let uv = clamp(at * vec2(0.5, -0.5) + 0.5, vec2(0.), vec2(1.));
+    let shown_ = textureSampleLevel(behind, smooth_, uv, 0.).rgb;
+    let color = select(pow((shown_ + 0.055) / 1.055, vec3(2.4)), shown_ / 12.92, shown_ <= vec3(0.04045));
+    return -log(1. - min(color, vec3(0.98)));
+}
+// How much of the sun the liquid keeps from the floor that a ray meets.
+fn floor_shadow(eye: vec3<f32>, way: vec3<f32>) -> f32 {
+    let far = (-look.origin.y / look.cell - eye.y) / way.y;
+    if eye.y * look.cell + look.origin.y <= 0. || way.y >= -1e-4 || look.sun.y <= 0.02 {
+        return 0.;
+    }
+    let found = hit(eye + way * far + look.sun * 0.5, look.sun);
+    if found.far < 0. {
+        return 0.;
+    }
+    // Clear liquid lets most of it through.
+    let most = select(0.3, 0.6, look.kind == 1u);
+    // What is high above the floor gives a paler shadow, as the sky lights it from all sides.
+    return most * (1. - exp(-through(found.p, look.sun) * 0.9)) / (1. + found.far * 0.01);
+}
+
 @fragment
 fn wet_fragment(in: Whole) -> @location(0) vec4<f32> {
     let way = way_of(in.spot);
     let found = hit(eye_at(), way);
     if found.far < 0. {
-        discard;
+        return vec4(0., 0., 0., floor_shadow(eye_at(), way));
     }
     let p = found.p;
     let n = upright(p);
@@ -250,7 +290,7 @@ fn wet_fragment(in: Whole) -> @location(0) vec4<f32> {
     let mirror = sky(back) * is_free;
     var light = mirror * mirrored + look.sun_color.rgb * spark * (0.04 + mirrored);
 
-    if look.is_painted == 1u {
+    if look.kind == 1u {
         // How much sky a place sees, from how free the space above it is.
         let free = clamp(0.35 + 0.65 * away(p + n * 2.) / FAR, 0.15, 1.);
         // Paint lets a little light through, so its shadows are soft.
@@ -260,11 +300,16 @@ fn wet_fragment(in: Whole) -> @location(0) vec4<f32> {
         return vec4(light, 1.);
     }
     let inwards = refract(way, n, 1. / 1.33);
-    let deep = through(p - n * 0.3, inwards) * look.cell;
+    let long = through(p - n * 0.3, inwards);
+    let deep = long * look.cell;
     let passes = exp(-TAKES * deep);
     // Fine bubbles and dust send some light back.
     let body = vec3(0.03, 0.13, 0.17) * (look.sun_color.rgb * (0.4 + 0.6 * shadow) + look.sky_color.rgb * 3.);
     light += body * (1. - passes) * (1. - mirrored);
+    if look.kind == 2u {
+        light += stage_behind(p, inwards, long) * passes * (1. - mirrored);
+        return vec4(light, 1.);
+    }
     let covers = 1. - dot(passes, vec3(1. / 3.)) * (1. - mirrored);
     return vec4(light, covers);
 }
@@ -276,7 +321,7 @@ fn wet_hidden(in: Whole) -> @location(0) vec4<f32> {
         discard;
     }
     let near = 1. / (found.far * look.cell);
-    if look.is_painted == 1u {
+    if look.kind == 1u {
         return vec4(near, near, near, 1.);
     }
     return vec4(0.);
@@ -311,7 +356,7 @@ fn ball_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
     let size = vec2(look.position.w / look.right.w, 1.) / look.up.w;
     let middle = vec2(dot(to, look.right.xyz), dot(to, look.up.xyz)) / far * look.up.w / look.position.w;
     var color = vec3(0.35, 0.5, 0.55);
-    if look.is_painted == 1u {
+    if look.kind == 1u {
         color = paints[u32(clamp(unpack2x16float(drops[at + 4u]).y, 0., 1.) * 63. + 0.5)].rgb;
     }
     let share = real / radius;
@@ -326,6 +371,6 @@ fn ball_fragment(in: Ball) -> @location(0) vec4<f32> {
     let n = look.right.xyz * in.spot.x + look.up.xyz * in.spot.y - look.forward.xyz * sqrt(1. - r);
     let light = look.sun_color.rgb * max(dot(n, look.sun) * 0.8 + 0.2, 0.)
         + look.sky_color.rgb * (1.6 + n.y * 0.8);
-    let covers = in.share * select(0.6, 1., look.is_painted == 1u);
+    let covers = in.share * select(0.6, 1., look.kind == 1u);
     return vec4(in.color * light * covers, covers);
 }
