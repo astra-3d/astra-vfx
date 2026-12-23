@@ -203,6 +203,20 @@ fn sheet(document: Document, node: &Node, many: usize) -> Element {
             "All frames are seen from the side that the 3D view looks from, as near as everything fits.",
         ));
     }
+    if node.kind() == Kind::Volumes && many == 1 {
+        let id = node.id();
+        let write = Button::with_context("Write the files…", move |cx| {
+            export::ask_for_volumes(cx, document, Some(id));
+        });
+        rows.push(
+            Flex::row()
+                .padding(Insets::symmetric(SIDE, 8.))
+                .with([write.into()]),
+        );
+        rows.push(text(
+            "Each file has density, temperature, flame and velocity. Without a link, the first smoke of the effect is written.",
+        ));
+    }
     if rows.len() == 1 {
         rows.push(text("Nothing can be set here."));
     }

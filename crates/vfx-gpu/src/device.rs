@@ -113,14 +113,26 @@ impl Gpu {
     ///
     /// When the card is gone.
     pub fn read(&self, buffer: &wgpu::Buffer) -> Result<Vec<u32>, GpuError> {
+        self.read_first(buffer, (buffer.size() / 4) as u32)
+    }
+    /// The same for so many numbers at its beginning.
+    ///
+    /// # Errors
+    ///
+    /// When the card is gone.
+    pub fn read_first(&self, buffer: &wgpu::Buffer, words: u32) -> Result<Vec<u32>, GpuError> {
+        let size = buffer.size().min(u64::from(words) * 4);
+        if size == 0 {
+            return Ok(Vec::new());
+        }
         let copy = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("read back"),
-            size: buffer.size(),
+            size,
             usage: Usage::MAP_READ | Usage::COPY_DST,
             mapped_at_creation: false,
         });
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(buffer, 0, &copy, 0, None);
+        encoder.copy_buffer_to_buffer(buffer, 0, &copy, 0, size);
         self.queue.submit([encoder.finish()]);
         let (send, answer) = std::sync::mpsc::channel();
         copy.slice(..).map_async(wgpu::MapMode::Read, move |r| {

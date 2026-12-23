@@ -583,6 +583,19 @@ kinds! {
             number(("loop", "Loop", "s"), 2., (0.1, 10.), "For an effect without an end: after about how long it begins again, without a jump."),
         ],
     };
+    /// Writes smoke and fire as volumes.
+    Volumes => Row {
+        name: "Volume Files",
+        group: "Export",
+        about: "Writes smoke and fire as OpenVDB files, one for each frame, as programs for film read them.",
+        inputs: &[one("volume", "Volume", Carries::Volume)],
+        outputs: &[],
+        properties: &[
+            number(("rate", "Frames a second", ""), 30., (1., 60.), "How many files there are for a second."),
+            number(("time", "Time", "s"), 4., (0.1, 60.), "How much is written of an effect without an end."),
+            choice(("up", "Up"), &["Y", "Z"], "Which axis points up: Y for Houdini and Maya, Z for Blender."),
+        ],
+    };
 }
 
 impl Kind {

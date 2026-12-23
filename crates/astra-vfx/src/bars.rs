@@ -195,6 +195,9 @@ fn file(d: Document) -> Vec<MenuEntry> {
         item("Export a picture sheet…", move |cx| {
             export::ask_for_sheet(cx, d, None);
         }),
+        item("Export smoke as OpenVDB…", move |cx| {
+            export::ask_for_volumes(cx, d, None);
+        }),
         MenuEntry::separator(),
         item("Quit", move |cx| {
             files::before_leaving(cx, d, |cx| cx.window_action(WindowAction::Close));

@@ -291,3 +291,15 @@ Writes the frames next to each other into one picture, as games use them.
 | Rows | 8 | 1 to 64 | How many frames lie below each other. |
 | Frame size | 256 px | 16 to 4096 | The width and height of a frame. |
 | Loop | 2 s | 0.1 to 10 | For an effect without an end: after about how long it begins again, without a jump. |
+
+### Volume Files
+
+Writes smoke and fire as OpenVDB files, one for each frame, as programs for film read them.
+
+- Takes: Volume (Volume)
+
+| Setting | Default | Values | |
+|---|---|---|---|
+| Frames a second | 30 | 1 to 60 | How many files there are for a second. |
+| Time | 4 s | 0.1 to 60 | How much is written of an effect without an end. |
+| Up | Y | Y, Z | Which axis points up: Y for Houdini and Maya, Z for Blender. |

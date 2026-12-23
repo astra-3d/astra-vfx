@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use vfx_draw::{Eye, Shown};
-use vfx_export::{Fit, Sheet, Shot, Shots, mix};
+use vfx_export::{Fit, Sheet, Shot, Shots, Smoke, Up, mix};
 use vfx_gpu::Gpu;
 use vfx_model::{Effect, Holds, Kind, Node, NodeId, Numbers};
 use vfx_plan::{Plan, STEP};
@@ -22,9 +22,7 @@ const SMALL: u32 = 160;
 /// The settings of a *Picture Sheet*: columns, rows, and pixels along a frame, and the seconds
 /// of a loop.
 fn sheet_of(effect: &Effect, node: Option<NodeId>) -> ([u32; 3], f32) {
-    let sheets = effect.nodes().iter().filter(|n| n.kind() == Kind::Sheet);
-    let mut sheets = sheets.filter(|n| node.map_or(!n.off, |id| n.id() == id));
-    let id = sheets.next().map(Node::id);
+    let id = node_of(effect, Kind::Sheet, node).map(Node::id);
     let numbers = Numbers::at(effect, 0.);
     let number = |key| {
         let default = || match Kind::Sheet.property(key)?.holds {
@@ -116,6 +114,76 @@ pub fn sheet(
     ))
 }
 
+/// The node of a kind that is asked for, or the first that is on.
+fn node_of(effect: &Effect, kind: Kind, node: Option<NodeId>) -> Option<&Node> {
+    let mut all = effect.nodes().iter().filter(|n| n.kind() == kind);
+    all.find(|n| node.map_or(!n.off, |id| n.id() == id))
+}
+
+/// Writes a file for each frame of a gas, with numbers behind the name in `path`.
+pub fn volumes(
+    effect: &Effect,
+    node: Option<NodeId>,
+    path: &Path,
+    done: &AtomicU32,
+) -> Result<String, String> {
+    let failed = |e: vfx_gpu::GpuError| e.to_string();
+    let plan = Arc::new(Plan::new(effect));
+    let node = node_of(effect, Kind::Volumes, node);
+    let linked = node.and_then(|n| effect.links_to(n.id(), "volume").next());
+    let gas = match linked {
+        Some(link) => plan.gas.iter().position(|g| g.id == link.from.0),
+        None => (!plan.gas.is_empty()).then_some(0),
+    };
+    let gas = gas.ok_or("There is no smoke or fire to write, or it is turned off.")?;
+    let numbers = Numbers::at(effect, 0.);
+    let number = |key, or| node.and_then(|n| numbers.get(n.id(), key)).unwrap_or(or);
+    let rate = number("rate", 30.).clamp(1., 60.);
+    let endless = || (number("time", 4.) / STEP).round() as u32;
+    let steps = plan.steps.unwrap_or_else(endless).max(1);
+    let up = match node.and_then(|n| n.choice("up")) {
+        Some("Z") => Up::Z,
+        _ => Up::Y,
+    };
+    let frames = ((steps as f32 * STEP * rate).round() as u32).max(1);
+    let files: Vec<_> = (1..=frames).map(|i| numbered(path, i)).collect();
+    // The dialog only asks about the name without a number.
+    if let Some(old) = files.iter().find(|f| f.exists()) {
+        return Err(format!(
+            "{} is there already. Nothing was written; choose another name.",
+            old.display()
+        ));
+    }
+    let (gpu, _) = Gpu::headless().map_err(failed)?;
+    let mut solvers = Solvers::new(gpu.clone()).without_going_back();
+    let mut bytes = 0;
+    for (i, file) in files.iter().enumerate() {
+        // The step that is nearest to the time of the frame.
+        let step = ((i as f32 / rate / STEP).round() as u32 + 1).min(steps);
+        let r = solvers.go(&plan, Moment { run: 0, step }, true, true);
+        let smoke = Smoke::read(&gpu, &r.volumes[gas]).map_err(failed)?;
+        let file_ = smoke.to_vdb(up);
+        bytes += file_.len();
+        crate::document::write(file, &file_)?;
+        done.store((i as u32 + 1) * 100 / frames, Ordering::Relaxed);
+    }
+    Ok(format!(
+        "Saved {frames} files, {} to {}: {rate} frames a second, {:.0} MB",
+        files[0].display(),
+        files[files.len() - 1]
+            .file_name()
+            .unwrap_or_default()
+            .display(),
+        bytes as f64 / 1e6
+    ))
+}
+/// `smoke.vdb` becomes `smoke_0001.vdb`.
+fn numbered(path: &Path, i: u32) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_os_string();
+    name.push(format!("_{i:04}.vdb"));
+    path.with_file_name(name)
+}
+
 /// Writes red, green, blue and opacity into a file.
 pub fn write_png(path: &Path, [width, height]: [u32; 2], pixels: &[u8]) -> Result<(), String> {
     let mut bytes = vec![];
@@ -131,15 +199,18 @@ pub fn write_png(path: &Path, [width, height]: [u32; 2], pixels: &[u8]) -> Resul
 
 /// Asks where a picture should go.
 pub fn ask(cx: &mut EventCx<'_>, title: &str) -> Option<PathBuf> {
+    ask_for(cx, title, ("PNG", "png"))
+}
+fn ask_for(cx: &mut EventCx<'_>, title: &str, (kind, end): (&str, &str)) -> Option<PathBuf> {
     let ask = FileDialogRequest {
         title: title.into(),
         mode: FileDialogMode::Save,
-        filters: vec![("PNG".into(), vec!["png".into()])],
+        filters: vec![(kind.into(), vec![end.into()])],
         ..Default::default()
     };
     let mut path = cx.pick_path(&ask)?;
     if path.extension().is_none() {
-        path.set_extension("png");
+        path.set_extension(end);
     }
     Some(path)
 }
@@ -148,6 +219,7 @@ type Answer = Arc<Mutex<Option<Result<String, String>>>>;
 /// A file on its way.
 #[derive(Clone)]
 pub struct Job {
+    what: &'static str,
     done: Arc<AtomicU32>,
     answer: Answer,
     /// Whether it played before.
@@ -157,15 +229,15 @@ impl Job {
     /// What to say while it lasts.
     pub fn says(&self) -> String {
         let done = self.done.load(Ordering::Relaxed);
-        format!("Writing the picture sheet, {done} %")
+        format!("Writing {}, {done} %", self.what)
     }
 }
 
 /// Asks for a file and writes the sheet of a node, or of the first one, while the window stays
 /// usable.
 pub fn ask_for_sheet(cx: &mut EventCx<'_>, document: Document, node: Option<NodeId>) {
-    if document.job.get_untracked().is_some() {
-        return document.tell("A picture sheet is being written already.");
+    if is_busy(document) {
+        return;
     }
     let effect = (*document.effect()).clone();
     let ([columns, rows, side], _) = sheet_of(&effect, node);
@@ -174,12 +246,45 @@ pub fn ask_for_sheet(cx: &mut EventCx<'_>, document: Document, node: Option<Node
         return Dialog::error(cx, &e);
     }
     if let Some(path) = ask(cx, "Save a picture sheet") {
-        start(document, node, path);
+        start_sheet(document, node, path);
     }
 }
-fn start(document: Document, node: Option<NodeId>, path: PathBuf) {
+/// The same for the volumes of a node.
+pub fn ask_for_volumes(cx: &mut EventCx<'_>, document: Document, node: Option<NodeId>) {
+    if is_busy(document) {
+        return;
+    }
+    if document.player.plan.get_untracked().gas.is_empty() {
+        return document.tell("There is no smoke or fire in this effect.");
+    }
+    if let Some(path) = ask_for(cx, "Save volumes", ("OpenVDB", "vdb")) {
+        start(document, "volumes", move |effect, done| {
+            volumes(effect, node, &path, done)
+        });
+    }
+}
+fn is_busy(document: Document) -> bool {
+    let is_busy = document.job.get_untracked().is_some();
+    if is_busy {
+        document.tell("Something is being written already.");
+    }
+    is_busy
+}
+fn start_sheet(document: Document, node: Option<NodeId>, path: PathBuf) {
+    let eye = document.eye.get_untracked();
+    let way = Some([eye.yaw, eye.pitch]);
+    start(document, "the picture sheet", move |effect, done| {
+        sheet(effect, node, way, &path, done)
+    });
+}
+fn start(
+    document: Document,
+    what: &'static str,
+    write: impl FnOnce(&Effect, &AtomicU32) -> Result<String, String> + Send + 'static,
+) {
     let player = document.player;
     let job = Job {
+        what,
         done: Arc::default(),
         answer: Answer::default(),
         played: player.playing.get_untracked(),
@@ -187,11 +292,9 @@ fn start(document: Document, node: Option<NodeId>, path: PathBuf) {
     // Both would share the graphics card.
     player.playing.set(false);
     let effect = (*document.effect()).clone();
-    let eye = document.eye.get_untracked();
     let mine = job.clone();
     std::thread::spawn(move || {
-        let way = Some([eye.yaw, eye.pitch]);
-        let found = sheet(&effect, node, way, &path, &mine.done);
+        let found = write(&effect, &mine.done);
         *mine.answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
     });
     document.job.set(Some(job));
@@ -245,7 +348,7 @@ mod tests {
         ui.set_size(Size::new(700., 26.));
         let name = format!("astra-vfx-sheet-{}.png", std::process::id());
         let path = std::env::temp_dir().join(name);
-        start(document, None, path.clone());
+        start_sheet(document, None, path.clone());
         assert!(!document.player.playing.get_untracked());
         for i in 0..6000 {
             ui.frame(Duration::from_millis(i * 16));
@@ -269,5 +372,42 @@ mod tests {
             assert!(seen > 40, "{column} {row}: {seen}");
             assert_eq!(at(0, 0), 0);
         }
+    }
+
+    /// One file for each frame, and none of those that are there is written over.
+    #[test]
+    fn volumes_are_written_and_nothing_is_lost() {
+        let mut effect = (EXAMPLES
+            .iter()
+            .find(|e| e.name == "Fireball")
+            .unwrap()
+            .effect)();
+        let gas = effect.nodes().iter().find(|n| n.kind() == Kind::Gas);
+        let gas = gas.unwrap().id();
+        effect.set(gas, "cell", Value::Number(0.3)).unwrap();
+        let files = effect.add(Kind::Volumes, "Files").unwrap();
+        effect.set(files, "rate", Value::Number(1.)).unwrap();
+        let folder = std::env::temp_dir().join(format!("astra-vfx-volumes-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("smoke.vdb");
+        let said = volumes(&effect, None, &path, &AtomicU32::new(0)).unwrap();
+        assert!(said.contains("Saved 3 files"), "{said}");
+        let size = |i| std::fs::metadata(numbered(&path, i)).unwrap().len();
+        assert!(size(2) > size(1) && size(3) > 10_000);
+        let before = std::fs::read(numbered(&path, 2)).unwrap();
+        std::fs::remove_file(numbered(&path, 1)).unwrap();
+        let again = volumes(&effect, None, &path, &AtomicU32::new(0));
+        assert!(
+            again
+                .unwrap_err()
+                .contains("smoke_0002.vdb is there already")
+        );
+        assert!(!numbered(&path, 1).exists());
+        assert!(before == std::fs::read(numbered(&path, 2)).unwrap());
+        // A link to a gas that is off does not fall back to another one.
+        effect.connect((gas, "volume"), (files, "volume")).unwrap();
+        effect.node_mut(gas).unwrap().off = true;
+        assert!(volumes(&effect, None, &path, &AtomicU32::new(0)).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

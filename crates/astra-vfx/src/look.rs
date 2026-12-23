@@ -204,6 +204,7 @@ pub const fn icon(kind: Kind) -> (Icon, Color) {
         Kind::Light => (duotone("\u{e472}", "\u{e473}"), 0xFFE08A), // sun
         Kind::Scene => (duotone("\u{e2ca}", "\u{e2cb}"), 0xF06BBE), // image
         Kind::Sheet => (duotone("\u{e296}", "\u{e297}"), 0x6FDB8B), // grid-four
+        Kind::Volumes => (duotone("\u{e1aa}", "\u{e1ab}"), 0x6FDB8B), // cloud
     };
     (icon, hex(color))
 }

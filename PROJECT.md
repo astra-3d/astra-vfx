@@ -45,5 +45,4 @@ Each step ends with something that can be used and measured. Those that need les
 
 ## Open questions
 
-- Whether an own writer for OpenVDB files is less work and risk than binding the C++ library.
 - Whether the parts that the editors of Terrain, Tree and VFX share should become a crate of Astra. This is the third user.
