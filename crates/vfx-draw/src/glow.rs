@@ -2,7 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
 
 use crate::fog::{Fog, Light};
-use crate::wet::{Behind, DEPTH, Wet, Which};
+use crate::wet::{Behind, DEPTH, SAMPLES, Wet, Which};
 use crate::{Eye, Stage, Target};
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -57,6 +57,8 @@ pub struct Glow {
     smaller: wgpu::RenderPipeline,
     larger: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
+    /// Liquid with smooth edges.
+    edges: wgpu::RenderPipeline,
     /// Smoke before liquid, and behind it.
     smoke: [wgpu::RenderPipeline; 2],
     /// Only made once there is smoke, as few effects need it.
@@ -85,8 +87,8 @@ struct Pictures {
     behind: Option<[wgpu::TextureView; 2]>,
     /// How near liquid is, at half the size.
     near: wgpu::TextureView,
-    /// How near liquid is. Only made once there is some.
-    depth: Option<wgpu::TextureView>,
+    /// All samples of the light and of the depth of liquid, then the mean of its light.
+    samples: Option<[wgpu::TextureView; 3]>,
     /// One pixel, which is never drawn on.
     nothing: wgpu::TextureView,
 }
@@ -162,6 +164,7 @@ impl Glow {
             smaller: whole("smaller", LIGHT, None),
             larger: whole("larger", LIGHT, add),
             develop: whole("develop", format, over),
+            edges: whole("edges", LIGHT, None),
             smoke: ["smoke_before", "smoke_behind"].map(|entry| whole(entry, LIGHT, over)),
             fog: None,
             wet: None,
@@ -184,7 +187,16 @@ impl Glow {
         halved: usize,
         format: wgpu::TextureFormat,
     ) -> wgpu::TextureView {
-        let [width, height] = size.map(|v| (v >> halved).max(1));
+        self.sampled(size.map(|v| (v >> halved).max(1)), format, 1)
+    }
+    /// One with so many samples for each pixel. With several it can only be drawn on.
+    fn sampled(
+        &self,
+        [width, height]: [u32; 2],
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> wgpu::TextureView {
+        let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("light"),
             size: wgpu::Extent3d {
@@ -193,10 +205,15 @@ impl Glow {
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: if samples == 1 {
+                drawn | wgpu::TextureUsages::TEXTURE_BINDING
+            } else {
+                // Cards that draw tile by tile need no memory for it.
+                drawn | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+            },
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -236,7 +253,7 @@ impl Glow {
             hidden: picture(1),
             behind: None,
             near: picture(1),
-            depth: None,
+            samples: None,
             nothing: picture(31),
         }
     }
@@ -268,10 +285,11 @@ impl Glow {
         if self.pictures.as_ref().is_none_or(|p| p.size != size) {
             self.pictures = Some(self.pictures(size));
         }
-        if !surfaces.is_empty() && self.pictures.as_ref().is_some_and(|p| p.depth.is_none()) {
-            let picture = self.picture(size, 0, DEPTH);
+        if !surfaces.is_empty() && self.pictures.as_ref().is_some_and(|p| p.samples.is_none()) {
+            let [light, depth] = [LIGHT, DEPTH].map(|f| self.sampled(size, f, SAMPLES));
+            let samples = [light, depth, self.picture(size, 0, LIGHT)];
             if let Some(p) = &mut self.pictures {
-                p.depth = Some(picture);
+                p.samples = Some(samples);
             }
         }
         // Clear liquid shows it bent, and a picture cannot be read while it is drawn on.
@@ -453,13 +471,17 @@ impl Glow {
                     pass.draw(0..4, 0..*count);
                 }
             };
-            let depth = pictures.depth.as_ref();
-            let depth = depth.map(|d| (d, wgpu::StoreOp::Discard));
+            let samples = pictures.samples.as_ref();
+            let depth = samples.map(|[_, d, _]| (d, wgpu::StoreOp::Discard));
+            let mean = samples.map(|[_, _, mean]| mean);
+            let samples = samples.map(|[light, ..]| light);
             let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
             if let Some((view, liquid)) = bent.zip(self.wet.as_ref()) {
                 {
                     let views = [(view, clear)];
-                    let mut pass = self.gpu.draw_deep(encoder, "liquid: behind", views, depth);
+                    let mut pass =
+                        self.gpu
+                            .draw_deep(encoder, "liquid: behind", views, depth, samples);
                     liquid.draw(&mut pass, &wet, Which::Painted);
                 }
                 let views = [(view, wgpu::LoadOp::Load)];
@@ -469,16 +491,30 @@ impl Glow {
                     shine(&mut pass, true);
                 }
             }
-            // How opaque the light is, only smoke says.
-            let mut load = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-            if let Some(liquid) = self.wet.as_ref().filter(|_| !wet.is_empty()) {
-                let views = [(&pictures.views[0], load)];
-                let mut pass = self.gpu.draw_deep(encoder, "liquid: draw", views, depth);
+            let mean = mean.filter(|_| !wet.is_empty());
+            if let Some((view, liquid)) = mean.zip(self.wet.as_ref()) {
+                let views = [(view, clear)];
+                let mut pass = self
+                    .gpu
+                    .draw_deep(encoder, "liquid: draw", views, depth, samples);
                 liquid.draw(&mut pass, &wet, Which::All);
-                load = wgpu::LoadOp::Load;
             }
-            let views = [(&pictures.views[0], load)];
+            // How opaque the light is, only smoke and liquid say.
+            let views = [(&pictures.views[0], clear)];
             let mut pass = self.gpu.draw(encoder, "sparks and lines", views);
+            if let Some(view) = mean {
+                let group = (self.gpu.device).create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("edges of liquid"),
+                    layout: &self.edges.get_bind_group_layout(0),
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    }],
+                });
+                pass.set_pipeline(&self.edges);
+                pass.set_bind_group(0, &group, &[]);
+                pass.draw(0..3, 0..1);
+            }
             if is_mixed {
                 smoke(&mut pass, false);
             } else if !volumes.is_empty() {

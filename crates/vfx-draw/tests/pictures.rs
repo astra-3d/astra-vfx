@@ -494,3 +494,46 @@ fn the_shadow_of_liquid_falls_on_shapes() {
     println!("{darker}");
     assert!(darker > 40, "{darker}");
 }
+#[test]
+fn the_edges_of_liquid_are_smooth() {
+    // The eye moves by far less than a pixel. A hard edge then jumps over whole pixels, a smooth
+    // one changes them a little.
+    let seen = |aside: f32| {
+        let eye = Eye {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 30.,
+            target: Vec3::X * aside,
+        };
+        let light = Light {
+            // From the side, so that one edge is bright.
+            shine: Shine::Sun(Vec3::new(1., 0.4, 0.3).normalize()),
+            color: [3.; 3],
+        };
+        liquid(eye, &[], true, light)
+    };
+    let bright = |p: &[u8; 4]| p[..3].iter().map(|v| i32::from(*v)).sum::<i32>();
+    // About a pixel in all.
+    let pictures = [0., 0.04, 0.08, 0.12, 0.16, 0.2, 0.24, 0.28].map(seen);
+    let side = SIDE as usize;
+    // How much of the step between its neighbours a pixel jumps, where that step is an edge.
+    let mut shares = Vec::new();
+    for two in pictures.windows(2) {
+        for i in (1..two[0].len() - 1).filter(|i| i % side > 0 && i % side < side - 1) {
+            let [a, b, c, d] = [&two[0][i - 1], &two[0][i + 1], &two[0][i], &two[1][i]].map(bright);
+            let step = (a - b).abs();
+            if step > 150 {
+                shares.push((c - d).abs() * 100 / step);
+            }
+        }
+    }
+    shares.sort_unstable_by(|a, b| b.cmp(a));
+    println!(
+        "{} at edges, {:?}",
+        shares.len(),
+        &shares[..shares.len().min(30)]
+    );
+    assert!(shares.len() > 50, "{}", shares.len());
+    let jumps = shares.iter().filter(|s| **s > 85).count();
+    assert!(jumps * 50 < shares.len(), "{jumps} of {}", shares.len());
+}

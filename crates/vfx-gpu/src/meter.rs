@@ -200,26 +200,36 @@ impl Gpu {
         name: &'static str,
         views: [(&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>); N],
     ) -> wgpu::RenderPass<'e> {
-        self.draw_deep(encoder, name, views, None)
+        self.draw_deep(encoder, name, views, None, None)
     }
     /// The same with a picture of depth, which is 0 far away. It is cleared before, and only
-    /// kept if that is said.
+    /// kept if that is said. With `samples`, a picture with several samples for each pixel, all is
+    /// drawn there, and the view gets their mean. Then the view has to be cleared first.
     pub fn draw_deep<'e, const N: usize>(
         &self,
         encoder: &'e mut wgpu::CommandEncoder,
         name: &'static str,
         views: [(&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>); N],
         depth: Option<(&wgpu::TextureView, wgpu::StoreOp)>,
+        samples: Option<&wgpu::TextureView>,
     ) -> wgpu::RenderPass<'e> {
         let place = self.meter.place(name);
         let views = views.map(|(view, load)| {
+            // With more samples, only their mean is kept.
+            let (view, mean) = match samples {
+                Some(all) => (all, Some(view)),
+                None => (view, None),
+            };
             Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: mean,
                 ops: wgpu::Operations {
                     load,
-                    store: wgpu::StoreOp::Store,
+                    store: match mean {
+                        Some(_) => wgpu::StoreOp::Discard,
+                        None => wgpu::StoreOp::Store,
+                    },
                 },
             })
         });

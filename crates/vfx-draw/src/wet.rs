@@ -26,6 +26,8 @@ struct Look {
 
 /// The picture that the sun sees, which has only depth, has so many pixels along each side.
 const SHADE: u32 = 2048;
+/// Samples of each pixel, for smooth edges. All cards have so many.
+pub const SAMPLES: u32 = 4;
 /// Depth is 0 far away.
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -133,7 +135,16 @@ impl Wet {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                multisample: wgpu::MultisampleState {
+                    count: if ["wet_fragment", "ball_fragment", "catch_fragment"]
+                        .contains(&fragment.map_or("", |(entry, _)| entry))
+                    {
+                        SAMPLES
+                    } else {
+                        1
+                    },
+                    ..Default::default()
+                },
                 fragment: fragment.zip(targets.as_ref()).map(|((entry, _), targets)| {
                     wgpu::FragmentState {
                         module,
@@ -300,7 +311,7 @@ impl Wet {
     /// Draws what the sun sees, before all else.
     pub fn shine(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, groups: &[Seen]) {
         let depth = Some((&self.sunny, wgpu::StoreOp::Store));
-        let mut pass = gpu.draw_deep(encoder, "liquid: shadow", [], depth);
+        let mut pass = gpu.draw_deep(encoder, "liquid: shadow", [], depth, None);
         pass.set_pipeline(&self.shade);
         for seen in groups {
             if let Some([shade, _]) = &seen.shadow {

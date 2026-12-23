@@ -341,18 +341,33 @@ fn smaller(in: Whole) -> @location(0) vec4<f32> {
 fn larger(in: Whole) -> @location(0) vec4<f32> {
     return four(in.uv, 0.75);
 }
+// Liquid covers pixels at its edges in part. Developing half of a light gives far more than half
+// of its colour, so edges would look hard. This gives the light that develops to the share.
 @fragment
-fn develop(in: Whole) -> @location(0) vec4<f32> {
-    let here = textureSampleLevel(image, smooth_, in.uv, 0.);
-    let light = here.rgb
-        + textureSampleLevel(halo, smooth_, in.uv, 0.).rgb * 0.08;
+fn edges(in: Whole) -> @location(0) vec4<f32> {
+    let here = textureLoad(image, vec2<i32>(in.at.xy), 0);
+    if here.a <= 0. || here.a > 0.999 {
+        return here;
+    }
+    let color = min(developed(here.rgb / here.a) * here.a, vec3(0.999));
+    let low = color / 12.92;
+    let high = pow((color + 0.055) / 1.055, vec3(2.4));
+    return vec4(-log(1. - select(high, low, color <= vec3(0.04045))), here.a);
+}
+// The colour that light looks like.
+fn developed(light: vec3<f32>) -> vec3<f32> {
     // Very bright colours turn white, as in a photo.
     let most = max(light.r, max(light.g, light.b));
     let pale = mix(light, vec3(most), 0.35 * most / (most + 4.));
     let color = 1. - exp(-pale);
     let low = color * 12.92;
     let high = 1.055 * pow(max(color, vec3(1e-6)), vec3(1. / 2.4)) - 0.055;
-    let shown = select(high, low, color <= vec3(0.0031308));
+    return select(high, low, color <= vec3(0.0031308));
+}
+@fragment
+fn develop(in: Whole) -> @location(0) vec4<f32> {
+    let here = textureSampleLevel(image, smooth_, in.uv, 0.);
+    let shown = developed(here.rgb + textureSampleLevel(halo, smooth_, in.uv, 0.).rgb * 0.08);
     // Light covers what lies behind as far as it is bright, and smoke as far as it is dense.
     return vec4(shown, max(min(here.a, 1.), max(shown.r, max(shown.g, shown.b))));
 }
