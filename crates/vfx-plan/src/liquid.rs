@@ -45,6 +45,8 @@ pub struct Liquid {
     pub thickness: f32,
     /// How lively it is, from 0 to 1.
     pub splash: f32,
+    /// How much its surface pulls together, from 0 to 1.
+    pub tension: f32,
 }
 
 impl LiquidRoom {
@@ -101,6 +103,7 @@ impl Liquid {
             drains: bodies(effect, node, "drains", numbers),
             thickness: number("thickness"),
             splash: number("splash"),
+            tension: number("tension"),
         }
     }
 }

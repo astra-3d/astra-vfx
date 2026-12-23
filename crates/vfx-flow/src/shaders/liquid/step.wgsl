@@ -17,6 +17,11 @@ struct Step {
     is_painted: u32,
     // How much of its speed along a wall it loses in a step.
     stick: f32,
+    // The pressure of tension where the surface bulges like a ball with a radius of two cells.
+    pull: f32,
+    gap_a: u32,
+    gap_b: u32,
+    gap_c: u32,
 }
 // Its place in cells from the corner of the space, its speed as three floats of 16 bits, and
 // its paint as the fourth. One whose x is below 0 is gone.

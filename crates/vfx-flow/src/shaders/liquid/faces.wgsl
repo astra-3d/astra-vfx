@@ -13,6 +13,7 @@
 @group(0) @binding(11) var<storage, read_write> sides: array<f32>;
 @group(0) @binding(12) var<storage, read_write> open: array<u32>;
 @group(0) @binding(13) var<storage, read> bodies: array<Body>;
+@group(0) @binding(14) var<storage, read> skin: array<u32>;
 @group(0) @binding(15) var<storage, read> forces: array<Force>;
 
 // Whether drops are near a cell. If not, there is nothing to do for it.
@@ -131,8 +132,55 @@ fn thicken(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
     flow[at] = packed(f);
 }
 
+// How far the last step's surface was from a cell.
+fn skin_at(c: vec3<i32>) -> f32 {
+    if is_outside(c) {
+        return 1.5;
+    }
+    let id = map_old[block_number(c >> vec3(3u))];
+    if id == 0u {
+        return 1.5;
+    }
+    return unpack2x16float(skin[(id - 1u) * 512u + in_block(c)]).x;
+}
+// How much the surface bulges at a cell, from -1 to 1 for each cell. It is that of the last step,
+// so it is looked for where the liquid comes from. Only how it bends along itself counts, as
+// `skin` is no true distance deep inside.
+fn bulge(at: u32, c: vec3<i32>) -> f32 {
+    let was = c - vec3<i32>(round(unpacked(from_[at]).v * step_.dt / step_.cell));
+    let mid = skin_at(was);
+    if abs(mid) > 1. {
+        return 0.;
+    }
+    var slope = vec3(0.);
+    var bend = vec3(0.);
+    for (var k = 0u; k < 3u; k++) {
+        let a = skin_at(was - axis_of(k));
+        let b = skin_at(was + axis_of(k));
+        slope[k] = (b - a) * 0.5;
+        bend[k] = a + b - 2. * mid;
+    }
+    // Across xy, xz and yz.
+    var twist = vec3(0.);
+    for (var k = 0u; k < 3u; k++) {
+        let x = axis_of(k >> 1u);
+        let y = axis_of(1u + ((k + 1u) >> 1u));
+        twist[k] = (skin_at(was + x + y) + skin_at(was - x - y)
+            - skin_at(was + x - y) - skin_at(was - x + y)) * 0.25;
+    }
+    let steep = length(slope);
+    if steep < 0.2 {
+        return 0.;
+    }
+    let n = slope / steep;
+    let along = dot(n * n, bend) + 2. * (n.x * n.y * twist.x + n.x * n.z * twist.y + n.y * n.z * twist.z);
+    return clamp((bend.x + bend.y + bend.z - along) / steep, -1., 1.);
+}
+fn tension_of(word: u32) -> f32 {
+    return f32(bitcast<i32>(word) >> 24u) / 127. * step_.pull;
+}
 // Which cells are liquid, and how open their faces are, as for gas. Where there is air, the
-// pressure is 0.
+// pressure is that of tension. The last 8 bits tell how much the surface bulges.
 @compute @workgroup_size(256)
 fn openings(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let at = group.x * 256u + i;
@@ -140,11 +188,15 @@ fn openings(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
         open[at] = 0u;
         return;
     }
+    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    var bent = 0u;
+    if step_.pull > 0. {
+        bent = bitcast<u32>(i32(round(bulge(at, c) * 127.))) << 24u;
+    }
     if step_.colliders == 0u {
-        open[at] = 0x888888u;
+        open[at] = 0x888888u | bent;
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
     var word = 0u;
     for (var side = 0u; side < 6u; side++) {
         let face = vec3<f32>(c * 2 + 1 + axis_of(side >> 1u) * (i32(side & 1u) * 2 - 1)) * 0.5;
@@ -164,7 +216,8 @@ fn openings(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
         }
         word |= u32(width * 8. + 0.5) << (side * 4u);
     }
-    open[at] = word;
+    // One between walls alone is none.
+    open[at] = select(word | bent, 0u, word == 0u);
 }
 @compute @workgroup_size(256)
 fn carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
@@ -213,6 +266,9 @@ fn gather_sides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
             many += there * width;
             all_ += width;
             is_within &= there > 0.;
+            if there == 0. {
+                out -= tension_of(faces) * width;
+            }
         }
     }
     // Drops drift together over time. Where they are too many, they part again, and within the
@@ -238,13 +294,22 @@ fn press(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
         let other = next_to(at, c, -axis_of(k));
         var width = 0u;
         var is_wet = false;
+        var here = pressure[at];
+        var there = 0.;
+        if other != NONE {
+            there = pressure[other];
+        }
         if open[at] != 0u {
             width = (open[at] >> (k * 8u)) & 15u;
             is_wet = true;
+            if other == NONE || open[other] == 0u {
+                there = tension_of(open[at]);
+            }
         } else if other != NONE {
             if open[other] != 0u {
                 width = (open[other] >> (k * 8u + 4u)) & 15u;
                 is_wet = true;
+                here = tension_of(open[other]);
             }
         }
         if !is_wet {
@@ -255,11 +320,7 @@ fn press(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
             f.v[k] = 0.;
             continue;
         }
-        var there = 0.;
-        if other != NONE {
-            there = pressure[other];
-        }
-        f.v[k] -= pressure[at] - there;
+        f.v[k] -= here - there;
     }
     flow[at] = packed(f);
 }

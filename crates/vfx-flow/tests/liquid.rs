@@ -170,3 +170,26 @@ fn it_plays_the_same_every_time() {
     };
     assert!(play() == play());
 }
+#[test]
+fn tension_pulls_a_bar_into_a_ball() {
+    let (mut e, [liquid, source]) = pour(Vec3::ZERO, Vec3::new(0.8, 0.3, 0.3));
+    let gravity = e.nodes().iter().find(|n| n.kind() == Kind::Push);
+    let gravity = gravity.unwrap().id();
+    e.remove(gravity);
+    let mut far = |tension, steps| {
+        set(&mut e, liquid, &[("tension", tension)]);
+        let drops = play(&e, source, steps);
+        let middle = drops.iter().map(|d| d.place).sum::<Vec3>() / drops.len() as f32;
+        assert!(middle.length() < 0.05, "it drifts to {middle}");
+        let along = mean(&drops, |d| (d.place.x - middle.x).powi(2));
+        let across = mean(&drops, |d| (d.place.y - middle.y).powi(2));
+        (along / across).sqrt()
+    };
+    let rest = far(0., 30);
+    let pulled = [30, 60].map(|n| far(1., n));
+    println!("{rest} {pulled:?}");
+    assert!(
+        rest > 2.3 && pulled[0] < 2.4 && pulled[1] < 1.4,
+        "{rest} {pulled:?}"
+    );
+}

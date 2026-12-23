@@ -59,6 +59,8 @@ pub struct WetHead {
     turn: u32,
     is_painted: u32,
     stick: f32,
+    pull: f32,
+    gaps: [u32; 3],
 }
 /// The numbers of a step, and its lists.
 pub struct WetPacked {
@@ -67,6 +69,9 @@ pub struct WetPacked {
     pub feeds: Vec<PackedFeed>,
     pub forces: Vec<PackedForce>,
 }
+/// Tension by density at 1, in m³/s². Water has far less, but effects are seen as if they were
+/// small.
+const TENSION: f32 = 0.03;
 /// Speeds are evened out by no more than `most`.
 pub fn wet(liquid: &Liquid, room: &LiquidRoom, step: u32, seed: u32, most: f32) -> WetPacked {
     let solid = liquid.colliders.iter().chain(&liquid.drains);
@@ -75,6 +80,9 @@ pub fn wet(liquid: &Liquid, room: &LiquidRoom, step: u32, seed: u32, most: f32) 
     let forces = forces(&liquid.forces, &mut bodies);
     // In m²/s.
     let thick = liquid.thickness * liquid.thickness * 4.;
+    // Tension by density, in m³/s². More than what is stable for cells so small would tremble.
+    let stable = 0.05 * room.cell.powi(3) / (STEP * STEP);
+    let tension = (liquid.tension * TENSION).min(stable);
     let head = WetHead {
         origin: room.origin.into(),
         cell: room.cell,
@@ -91,6 +99,8 @@ pub fn wet(liquid: &Liquid, room: &LiquidRoom, step: u32, seed: u32, most: f32) 
         turn: step,
         is_painted: room.colors.is_some().into(),
         stick: 1. - (-liquid.thickness * liquid.thickness * 60. * STEP).exp(),
+        pull: tension * STEP / (room.cell * room.cell),
+        gaps: [0; 3],
     };
     WetPacked {
         head,

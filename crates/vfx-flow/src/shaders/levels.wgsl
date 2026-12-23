@@ -62,8 +62,13 @@ fn way(side: u32) -> vec3<i32> {
 fn openness(faces: u32, side: u32) -> f32 {
     return f32((faces >> (side * 4u)) & 15u) * 0.125;
 }
+// How open it is to air that is nearer than a cell, in the last 8 bits. Only coarser levels have
+// that. On the finest those bits are the liquid's, for its tension.
+fn nearer(faces: u32) -> u32 {
+    return select(faces >> 24u, 0u, BASE == 0u);
+}
 fn all_open(faces: u32) -> f32 {
-    var sum = f32(faces >> 24u) * 0.125;
+    var sum = f32(nearer(faces)) * 0.125;
     for (var side = 0u; side < 6u; side++) {
         sum += openness(faces, side);
     }
@@ -229,7 +234,7 @@ fn widen(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
         // Air within a coarse cell is no farther away for it than for the fine ones, while the
         // cells of a coarser grid are twice as far from each other. So it holds twice as much.
         // With less, corrections are too large, and the pressure at a surface runs away.
-        parts[6] += f32(faces >> 24u) * select(1., 2., AIRY);
+        parts[6] += f32(nearer(faces)) * select(1., 2., AIRY);
         for (var side = 0u; side < 6u; side++) {
             let width = f32((faces >> (side * 4u)) & 15u);
             let is_outer = part[side >> 1u] == i32(side & 1u);

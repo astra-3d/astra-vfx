@@ -250,10 +250,10 @@ programs! {
     collect: cells "collect" [0 head, 2 map, 4 cells, 5 drops, 6 count, 8 paints, 9 near];
     feed: cells "feed" [0 head, 2 map, 3 places, 4 cells, 5 drops, 7 count, 8 paints, 9 near, 13 bodies, 14 feeds];
     faces: faces "faces" [0 head, 2 map, 3 places, 4 cells, 5 before, 6 flow, 8 near, 13 bodies, 15 forces];
-    openings: faces "openings" [0 head, 3 places, 4 cells, 12 open, 13 bodies];
+    openings: faces "openings" [0 head, 1 map_old, 3 places, 4 cells, 7 flow, 12 open, 13 bodies, 14 skin];
     carry: faces "carry" [1 map_old, 3 places, 9 pressure_old, 10 pressure, 12 open];
     gather_sides: faces "gather_sides" [0 head, 2 map, 3 places, 4 cells, 6 flow, 11 sides, 12 open];
-    press: faces "press" [2 map, 3 places, 6 flow, 8 near, 10 pressure, 12 open];
+    press: faces "press" [0 head, 2 map, 3 places, 6 flow, 8 near, 10 pressure, 12 open];
     extend: faces "extend" [2 map, 3 places, 6 flow, 8 near];
     extend_more: faces "extend 2" [2 map, 3 places, 6 flow, 8 near];
     move_: move_ "move_" [0 head, 2 map, 4 drops, 5 before, 6 flow, 8 count, 13 bodies, 15 forces];
@@ -395,7 +395,7 @@ impl Pool {
             room: room.clone(),
             solids: 0,
             halves,
-            head: gpu.buffer("step of liquid", 16, Usage::UNIFORM),
+            head: gpu.buffer("step of liquid", 20, Usage::UNIFORM),
             lists: [(); 3].map(|()| gpu.buffer("lists of liquid", 64, none)),
             marks: gpu.buffer("marks", MAP, none),
             crowd: gpu.buffer("drops in blocks", MAP, none),
