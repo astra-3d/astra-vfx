@@ -3,12 +3,14 @@
 //! - [`Scan`] makes running sums, which is how the card counts and gives out places.
 //! - [`Sort`] orders keys, each with a value.
 //! - [`Points`], [`Lines`] and [`Volume`] are what solvers give and drawing and exports take.
+//! - [`Keep`] keeps steps of solvers, so that one can go back to them.
 //! - [`Gpu::measure`] begins to time every pass, and to count what is made.
 //!
 //! How much there is to do is read from a buffer, so the processor never has to know it.
 //! Only what Metal, Vulkan and DirectX 12 all have is used.
 
 mod device;
+mod keep;
 mod meter;
 mod results;
 mod scan;
@@ -16,6 +18,7 @@ mod shader;
 mod sort;
 
 pub use device::{Gpu, GpuError};
+pub use keep::{KEPT, Keep, State};
 pub use meter::{Made, Measured, Span, Work};
 pub use results::{Foam, Lines, Path, Points, Surface, Volume, WEIGHT};
 pub use scan::Scan;

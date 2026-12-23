@@ -13,7 +13,7 @@ pub use bolts::Bolts;
 
 use std::collections::VecDeque;
 
-use vfx_gpu::{Gpu, Kernel, Path, Points, Shader, Volume, WEIGHT};
+use vfx_gpu::{Gpu, Kernel, Path, Points, Shader, State, Volume, WEIGHT};
 use vfx_plan::{BODIES, FORCES, Frame, NodeId, Particles, Plan, Room, STEP};
 use wgpu::BufferUsages as Usage;
 
@@ -37,6 +37,20 @@ pub struct Sparks {
     pools: Vec<Pool>,
     /// The step that comes next.
     next: u32,
+}
+
+/// What of the particles is not on the card.
+#[derive(Clone)]
+pub struct Ages {
+    next: u32,
+    nodes: Vec<Age>,
+}
+#[derive(Clone)]
+struct Age {
+    born: u32,
+    living: VecDeque<(u32, u32)>,
+    count: u32,
+    look: [f32; 3],
 }
 
 /// The particles of one node.
@@ -272,6 +286,36 @@ impl Sparks {
         }
         self.gpu.work_for(None);
         self.next += 1;
+    }
+    /// What the next step needs of the last one, on the card and here.
+    #[must_use]
+    pub fn state(&self) -> (State, Ages) {
+        let mut state = State::default();
+        for pool in &self.pools {
+            state.whole(&pool.data);
+            if let Some((path, _)) = &pool.path {
+                state.whole(path);
+            }
+        }
+        let nodes = self.pools.iter().map(|p| Age {
+            born: p.born,
+            living: p.living.clone(),
+            count: p.count,
+            look: p.look,
+        });
+        let nodes = nodes.collect();
+        let next = self.next;
+        (state, Ages { next, nodes })
+    }
+    /// Goes on from a step whose [`Self::state`] is brought back.
+    pub fn resume(&mut self, ages: Ages) {
+        self.next = ages.next;
+        for (pool, age) in self.pools.iter_mut().zip(ages.nodes) {
+            pool.born = age.born;
+            pool.living = age.living;
+            pool.count = age.count;
+            pool.look = age.look;
+        }
     }
     /// The particles as they are after the last step.
     pub fn points(&self) -> impl Iterator<Item = Points> {

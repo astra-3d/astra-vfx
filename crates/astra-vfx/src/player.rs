@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use vfx_draw::{Light, Shine};
 use vfx_flow::{Flow, Given, Liquids};
-use vfx_gpu::{Gpu, Lines, Points, Surface, Volume};
+use vfx_gpu::{Gpu, Keep, Lines, Points, Surface, Volume};
 use vfx_model::Effect;
 use vfx_plan::{Plan, STEP};
-use vfx_spark::{Bolts, Sparks};
+use vfx_spark::{Ages, Bolts, Sparks};
 
 /// More steps are not made up for in one frame. A slow machine plays slower instead, and the
 /// window stays usable.
@@ -19,6 +19,8 @@ const FAR: u32 = 12;
 /// Smoke has to go through all steps, however far a jump was. So many are done in a frame, and
 /// the view shows how it gets there.
 const AT_ONCE: u32 = 5;
+/// Memory on the card for steps that one can go back to, in bytes. Smoke and liquids share it.
+const KEPT: u64 = 384 << 20;
 
 /// A moment of the effect.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -249,6 +251,12 @@ pub struct Solvers {
     /// The runs that the smoke and the liquid belong to.
     smoke: u32,
     wet: u32,
+    /// Steps of the smoke, with the sparks that it takes along, and of the liquid.
+    kept: Keep<Option<Ages>>,
+    kept_wet: Keep<()>,
+    /// Whether they are as this plan leads to from the beginning, with no edit on the way.
+    pure: bool,
+    pure_wet: bool,
 }
 impl Solvers {
     pub fn new(gpu: Gpu) -> Self {
@@ -257,11 +265,15 @@ impl Solvers {
             bolts: Bolts::new(&gpu),
             flow: Flow::new(&gpu),
             liquids: Liquids::new(&gpu),
+            kept: Keep::new(&gpu),
+            kept_wet: Keep::new(&gpu),
             gpu,
             plan: None,
             run: 0,
             smoke: 0,
             wet: 0,
+            pure: true,
+            pure_wet: true,
         }
     }
     pub fn is_on(&self, gpu: &Gpu) -> bool {
@@ -277,14 +289,32 @@ impl Solvers {
         // While it plays, smoke goes on as the edit says. When it stands still, one wants to see
         // what the edit would have led to.
         let again = edited && (!self.flow.prepare(plan) || !playing);
-        if again || to.run != self.smoke || to.step < self.flow.next() {
+        if edited {
+            self.pure = false;
+            let [gas, wet] = [!plan.gas.is_empty(), !plan.liquids.is_empty()];
+            let share = KEPT / if gas && wet { 2 } else { 1 };
+            self.kept.clear(if gas { share } else { 0 });
+            self.kept_wet.clear(if wet { share } else { 0 });
+        }
+        // All runs of a plan are the same, so another one can go on from here.
+        let other = to.run != self.smoke && !self.pure;
+        if again || other || to.step < self.flow.next() {
             self.flow.restart();
-            self.smoke = to.run;
             if rides {
                 self.sparks.prepare(plan);
                 self.sparks.restart();
-                self.run = to.run;
             }
+        }
+        self.pure |= self.flow.next() == 0;
+        self.smoke = to.run;
+        if rides {
+            self.run = to.run;
+        }
+        if let Some(step) = self.kept.before(to.step)
+            && self.pure
+            && step > self.flow.next()
+        {
+            self.back(step, rides);
         }
         self.flow.skip(to.step);
         let due = to.step - self.flow.next();
@@ -311,8 +341,11 @@ impl Solvers {
                 let lines = plan.bolts.iter().map(|b| b.id);
                 let lines = lines.zip(self.bolts.lines().map(Given::Lines));
                 let given: Vec<_> = points.chain(lines).collect();
-                let _span = self.gpu.span("smoke and fire");
-                self.flow.step_with(plan, &given);
+                {
+                    let _span = self.gpu.span("smoke and fire");
+                    self.flow.step_with(plan, &given);
+                }
+                self.keep(rides);
             }
             if rides {
                 self.ride(plan, end, edited);
@@ -321,11 +354,12 @@ impl Solvers {
             }
             end
         } else {
-            {
-                let _span = self.gpu.span("smoke and fire");
-                for _ in 0..due {
+            for _ in 0..due {
+                {
+                    let _span = self.gpu.span("smoke and fire");
                     self.flow.step(plan);
                 }
+                self.keep(false);
             }
             self.others(plan, to, edited);
             to.step
@@ -343,18 +377,66 @@ impl Solvers {
             is_full: self.flow.is_full() || self.liquids.is_full(),
         }
     }
+    /// Keeps the smoke as it is now, with the sparks if it takes them along.
+    fn keep(&mut self, rides: bool) {
+        if !self.pure {
+            return;
+        }
+        let mut state = self.flow.state();
+        let ages = rides.then(|| {
+            let (sparks, ages) = self.sparks.state();
+            state.and(sparks);
+            ages
+        });
+        self.kept.save(self.flow.next(), &state, || ages);
+    }
+    /// Goes to a step that was kept, or to the beginning if that fails.
+    fn back(&mut self, step: u32, rides: bool) {
+        let mut state = self.flow.state();
+        if rides {
+            state.and(self.sparks.state().0);
+        }
+        if let Some(ages) = self.kept.load(step, &state) {
+            self.flow.resume(step);
+            if let Some(ages) = ages {
+                self.sparks.resume(ages);
+            }
+        } else {
+            self.flow.restart();
+            if rides {
+                self.sparks.restart();
+            }
+        }
+    }
     /// Brings liquids to a moment, as far as one frame allows.
     fn pour(&mut self, plan: &Plan, to: Moment, edited: bool, [playing, exact]: [bool; 2]) {
         let again = edited && (!self.liquids.prepare(plan) || !playing);
-        if again || to.run != self.wet || to.step < self.liquids.next() {
+        self.pure_wet &= !edited;
+        let other = to.run != self.wet && !self.pure_wet;
+        if again || other || to.step < self.liquids.next() {
             self.liquids.restart();
-            self.wet = to.run;
+        }
+        self.pure_wet |= self.liquids.next() == 0;
+        self.wet = to.run;
+        if let Some(step) = self.kept_wet.before(to.step)
+            && self.pure_wet
+            && step > self.liquids.next()
+        {
+            self.liquids.resume(step);
+            let state = self.liquids.state();
+            if self.kept_wet.load(step, &state).is_none() {
+                self.liquids.restart();
+            }
         }
         self.liquids.skip(to.step);
         let due = to.step - self.liquids.next();
         let _span = self.gpu.span("liquid");
         for _ in 0..if exact { due } else { due.min(AT_ONCE) } {
             self.liquids.step(plan);
+            if self.pure_wet {
+                let step = self.liquids.next();
+                self.kept_wet.save(step, &self.liquids.state(), || ());
+            }
         }
     }
     /// Waits for the card and counts the drops of all liquids.
@@ -582,6 +664,58 @@ mod tests {
         }
         let played = at(12, 0);
         assert!(played == at(12, 1));
+    }
+    /// Going back takes only the steps after one that was kept, and leads to the same.
+    #[test]
+    fn going_back_is_short_and_exact() {
+        for name in ["Splash", "Fireball", "Thunderstorm"] {
+            let example = EXAMPLES.iter().find(|e| e.name == name).unwrap();
+            let plan = Arc::new(Plan::new(&(example.effect)()));
+            let (gpu, _) = Gpu::headless().expect("tests need a graphics card or a driver");
+            let look = |solvers: &Solvers, r: &Results| {
+                let mut words = Vec::new();
+                for (v, [blocks, _]) in r.volumes.iter().zip(solvers.flow.filled().unwrap()) {
+                    let mut matter = gpu.read(&v.matter).unwrap();
+                    matter.truncate(blocks as usize * 1024);
+                    words.extend(matter);
+                }
+                for (s, [blocks, _]) in r.surfaces.iter().zip(solvers.liquids.filled().unwrap()) {
+                    let mut skin = gpu.read(&s.skin).unwrap();
+                    skin.truncate(blocks as usize * 512);
+                    words.extend(skin);
+                }
+                words
+            };
+            let mut solvers = Solvers::new(gpu.clone());
+            let mut played = Vec::new();
+            for step in 1..=45 {
+                let r = solvers.go(&plan, Moment { run: 0, step }, true, true);
+                // Reading waits, so the card has always answered.
+                played.push(look(&solvers, &r));
+            }
+            let kept: Vec<_> = solvers
+                .kept
+                .steps()
+                .chain(solvers.kept_wet.steps())
+                .collect();
+            assert!(kept.len() >= 3, "{name}: {kept:?}");
+            for (run, step) in [(1, 39), (2, 21), (3, 40), (4, 5), (5, 44)] {
+                let before = kept.iter().filter(|s| **s < step).max();
+                if let Some(before) = before {
+                    assert!(step - before <= 12, "{name}: {step} after {before}");
+                }
+                // A frame does no more than five steps, so from the beginning it would take more.
+                let mut r = solvers.go(&plan, Moment { run, step }, false, false);
+                for _ in 0..2 {
+                    if r.is_behind {
+                        r = solvers.go(&plan, Moment { run, step }, false, false);
+                    }
+                }
+                assert!(!r.is_behind, "{name} at {step}");
+                let now = look(&solvers, &r);
+                assert!(now == played[step as usize - 1], "{name} at {step}");
+            }
+        }
     }
     #[test]
     fn a_splash_is_the_same_after_a_jump() {

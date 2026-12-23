@@ -84,7 +84,7 @@ An effect is a graph without circles. A node has a kind, settings and named pins
 
 ## Time
 
-An effect has a fixed step, not the time that a frame happened to take, so it looks the same on slow and on fast machines and in exports. A simulation can only be reached through the frames before it. So played frames go into a cache in memory, with full states now and then to go on from, and an edit throws away only what comes after the first frame that it changes.
+An effect has a fixed step, not the time that a frame happened to take, so it looks the same on slow and on fast machines and in exports. A simulation can only be reached through the frames before it. So while it plays, every eighth step or so is kept whole on the graphics card (`Keep` in `vfx-gpu`), and going back takes only the steps after one of them. The result is the same to the last bit. Where memory ends, every other step goes. The processor does not wait to learn how much there is to copy: it takes a little more than there was a few steps ago, and drops the step if that was too little. An edit forgets them all.
 
 ## Speed
 

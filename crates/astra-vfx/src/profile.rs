@@ -31,7 +31,7 @@ const MOMENTS: u32 = 8;
 /// What something costs over the whole effect.
 #[derive(Clone, Debug)]
 pub struct Row {
-    /// The name of the node, or "Drawing".
+    /// The name of the node, "Drawing" or "Timeline".
     pub owner: String,
     /// The part of its work.
     pub part: &'static str,
@@ -218,7 +218,11 @@ pub fn measure(effect: &Effect, size: [u32; 2], done: &AtomicU32) -> Result<Prof
                     binds += found.binds;
                     for made in found.made {
                         let room = Room {
-                            owner: name(made.owner),
+                            owner: if made.label == vfx_gpu::KEPT {
+                                "Timeline".to_owned()
+                            } else {
+                                name(made.owner)
+                            },
                             label: made.label,
                             count: made.count,
                             bytes: made.bytes,
@@ -426,7 +430,8 @@ mod tests {
             );
             assert!(p.total().1 > 0.);
         }
-        assert!(p.memory[0].owner == "Fire" && p.megabytes() > 100.);
+        assert_eq!(p.memory[0].owner, "Timeline");
+        assert!(p.memory[1].owner == "Fire" && p.megabytes() > 100.);
         assert!(p.moments.iter().any(|m| m.cells > 0 && m.points > 0));
         let text = p.text();
         assert!(text.contains("Fire: move") || !p.is_timed, "{text}");

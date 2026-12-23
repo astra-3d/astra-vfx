@@ -6,7 +6,7 @@
 //! takes the cells around it as if all drops of one were in their middle. That is a few
 //! additions for a drop, not dozens, and the result does not depend on their order.
 
-use vfx_gpu::{Foam, Gpu, Kernel, Scan, Shader, Surface};
+use vfx_gpu::{Foam, Gpu, Kernel, Scan, Shader, State, Surface};
 use vfx_plan::{BODIES, FORCES, Frame, Liquid, LiquidRoom, Plan};
 use wgpu::{BindGroup, Buffer, BufferUsages as Usage, CommandEncoder, ComputePass};
 
@@ -118,6 +118,43 @@ impl Liquids {
         }
         self.gpu.work_for(None);
         self.next += 1;
+    }
+    /// What the next step needs of the last one. The surface is not in it, only what leads to
+    /// the next.
+    #[must_use]
+    pub fn state(&self) -> State {
+        let mut state = State::default();
+        for pool in &self.pools {
+            let half = &pool.halves[self.last()];
+            let blocks = state.counts.len();
+            state
+                .counts
+                .push((half.groups.clone(), 25 * 4, pool.room.blocks));
+            state.counts.push((half.count.clone(), 0, pool.room.drops));
+            state.whole(&half.map);
+            state.whole(&half.groups);
+            state.whole(&half.count);
+            let cells = u64::from(CELLS) * 4;
+            let parts = [
+                (&half.places, 4, blocks),
+                (&half.pressure, cells, blocks),
+                (&pool.skins[0], cells, blocks),
+                (&half.drops, u64::from(DROP) * 4, blocks + 1),
+            ];
+            let parts = parts.map(|(buffer, each, count)| (buffer.clone(), each, Some(count)));
+            state.parts.extend(parts);
+            if pool.room.foam {
+                state.whole(&pool.foam);
+                state.whole(&pool.tints);
+                state.whole(&pool.newest);
+            }
+        }
+        state
+    }
+    /// Goes on from a step whose [`Self::state`] is brought back after this. Another step has to
+    /// follow before there is a surface.
+    pub fn resume(&mut self, next: u32) {
+        self.next = next;
     }
     /// Which half of all pairs the last step wrote. Steps take turns.
     fn last(&self) -> usize {

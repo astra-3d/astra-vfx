@@ -17,7 +17,7 @@ mod liquid;
 mod pack;
 mod watch;
 
-use vfx_gpu::{Gpu, Kernel, Scan, Shader, Volume};
+use vfx_gpu::{Gpu, Kernel, Scan, Shader, State, Volume};
 use vfx_plan::{BLOCK, BODIES, FORCES, Frame, Gas, GasRoom, NodeId, Plan, SPACE};
 use wgpu::{BindGroup, Buffer, BufferUsages as Usage, CommandEncoder};
 
@@ -137,6 +137,34 @@ impl Flow {
         }
         self.gpu.work_for(None);
         self.next += 1;
+    }
+    /// What the next step needs of the last one.
+    #[must_use]
+    pub fn state(&self) -> State {
+        let mut state = State::default();
+        for pool in &self.pools {
+            let half = &pool.halves[pool.now];
+            let blocks = state.counts.len();
+            state
+                .counts
+                .push((half.groups.clone(), 25 * 4, pool.room.blocks));
+            state.whole(&half.map);
+            state.whole(&half.groups);
+            let cells = u64::from(CELLS) * 4;
+            let parts = [
+                (&half.places, 4),
+                (&half.flow, cells * 2),
+                (&half.matter, cells * 2),
+                (&half.pressure, cells),
+            ];
+            let parts = parts.map(|(buffer, each)| (buffer.clone(), each, Some(blocks)));
+            state.parts.extend(parts);
+        }
+        state
+    }
+    /// Goes on from a step whose [`Self::state`] is brought back.
+    pub fn resume(&mut self, next: u32) {
+        self.next = next;
     }
     /// Smoke and fire as they are after the last step.
     pub fn volumes(&self) -> impl Iterator<Item = Volume> {
