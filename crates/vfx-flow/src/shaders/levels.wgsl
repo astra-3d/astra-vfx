@@ -148,11 +148,24 @@ fn relax(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
     if SIDE == 1 && ((c.x + c.y + c.z + COLOR) & 1) == 1 {
         return;
     }
-    let at = cell.at;
+    relax_at(c, cell.at);
+}
+fn relax_at(c: vec3<i32>, at: u32) {
     let faces = open[at];
     let whole = all_open(faces);
     if whole > 0. {
         pressure[at] = (around(c, at, faces) - sides[at]) / whole;
+    }
+}
+// The same on the finest level for a list of parts of 2 x 2 x 2 cells, of which each has four of
+// a colour.
+@compute @workgroup_size(256)
+fn relax_listed(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
+    let k = vec2(i & 1u, (i >> 1u) & 1u);
+    let n = (i >> 2u) * 8u + k.x + 2u * k.y + 4u * ((k.x + k.y + u32(COLOR)) & 1u);
+    let cell = near_cell(group.x * 2u + (n >> 8u), n & 255u);
+    if cell.is_there {
+        relax_at(cell.c, cell.at);
     }
 }
 
@@ -185,15 +198,23 @@ fn go_down(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
 @compute @workgroup_size(256)
 fn go_up(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
     let cell = numbered(group.x * 256u + i, SIDE, BASE, WHOLE);
-    if !cell.is_there {
-        return;
+    if cell.is_there {
+        go_up_at(cell.c, cell.at);
     }
-    let at = cell.at;
+}
+@compute @workgroup_size(256)
+fn go_up_listed(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
+    let cell = near_cell(group.x, i);
+    if cell.is_there {
+        go_up_at(cell.c, cell.at);
+    }
+}
+fn go_up_at(c: vec3<i32>, at: u32) {
     if open[at] == 0u {
         return;
     }
-    let mine = cell.c >> vec3(1u);
-    let step_ = (cell.c & vec3(1)) * 2 - 1;
+    let mine = c >> vec3(1u);
+    let step_ = (c & vec3(1)) * 2 - 1;
     var sum = 0.;
     var all_ = 0.;
     for (var k = 0u; k < 8u; k++) {

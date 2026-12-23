@@ -86,7 +86,7 @@ Whole frames of the examples with everything in them, 1600 × 1300 pixels, a ste
 | *Splash*, 2.0 s, its largest | about 1,150,000 and 193,000 drops | 13.4 ms |
 | *Splash*, 4.6 s | 298,000 and 120,000 drops | 5.0 ms |
 
-With smooth edges, *Tension* and *Foam*, which came after this table, *Splash* takes 8.1 ms on average and 14.8 ms at its largest, and with clear water 8.3 and 15.6 ms, measured while a browser was open. None of the steps takes more than 16.7 ms. The target of a million drops in 14 ms has not been measured.
+With smooth edges, *Tension* and *Foam*, which came after this table, and with lists of the cells that have work, clear water takes 7.2 ms on average and 12.9 ms at its largest, measured while a browser was open. None of the steps takes more than 16.7 ms. The target of a million drops in 14 ms has not been measured.
 
 **The end of *Fireball* is over the 16.7 ms that 60 frames a second allow**, in about 25 of its 195 steps. Most goes into drawing smoke (a third), the pressure (a quarter) and moving (a fifth). Sparks with bent trails take less than 0.3 ms. The processor needs about 0.5 ms.
 

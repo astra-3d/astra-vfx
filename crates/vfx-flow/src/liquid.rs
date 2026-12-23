@@ -32,7 +32,7 @@ fn pieces(room: &LiquidRoom) -> u32 {
 }
 
 const STEP: &str = include_str!("shaders/liquid/step.wgsl");
-const PARTS: &str = include_str!("shaders/liquid/parts.wgsl");
+pub const PARTS: &str = include_str!("shaders/liquid/parts.wgsl");
 
 /// All liquids of an effect.
 pub struct Liquids {
@@ -221,6 +221,9 @@ struct Pool {
     /// The parts of blocks that drops are near, and the groups for them.
     list: Buffer,
     parts: Buffer,
+    /// The same for those that have liquid.
+    wet: Buffer,
+    wets: Buffer,
     pieces: Buffer,
     slopes: Buffer,
     call: Buffer,
@@ -261,7 +264,7 @@ macro_rules! programs {
                 let levels = [(2, b.map), (3, b.places), (10, b.pressure), (11, b.sides), (12, b.open)];
                 Self {
                     $($name: k.$name.bind(&[$(($binding, b.$buffer.as_entire_buffer_binding())),*]),)*
-                    levels: Levels::new(&k.levels, levels),
+                    levels: Levels::new(&k.levels, levels, Some([b.wet, b.wets])),
                 }
             }
         }
@@ -281,6 +284,8 @@ programs! {
     feed: cells "feed" [0 head, 2 map, 3 places, 4 cells, 5 drops, 7 count, 8 paints, 9 near, 13 bodies, 14 feeds];
     tell_all: listing "tell_all" [3 places, 8 near, 18 list, 19 parts];
     told: listing "told" [18 list, 19 parts];
+    tell_wet: listing "tell_wet" [12 open, 17 list, 20 wet, 21 wets];
+    told_wet: listing "told_wet" [20 wet, 21 wets];
     empty_flow: listing "empty_flow" [8 near, 6 flow, 10 pressure, 12 open];
     empty_skin: listing "empty_skin" [8 near, 14 skin, 15 skin_spare, 16 paint];
     herd: spray "herd" [0 head, 2 map, 4 drops, 8 count, 9 herds];
@@ -322,6 +327,8 @@ struct Buffers<'a> {
     near: &'a Buffer,
     list: &'a Buffer,
     parts: &'a Buffer,
+    wet: &'a Buffer,
+    wets: &'a Buffer,
     pieces: &'a Buffer,
     slopes: &'a Buffer,
     call: &'a Buffer,
@@ -371,7 +378,10 @@ impl Shaders {
             drops: shader("drops", &[BODIES, drops, &place]),
             cells: shader("cells of liquid", &[BODIES, cells]),
             faces: shader("faces", &[BODIES, FORCES, PARTS, faces]),
-            listing: shader("listing", &[include_str!("shaders/liquid/listing.wgsl")]),
+            listing: shader(
+                "listing",
+                &[PARTS, include_str!("shaders/liquid/listing.wgsl")],
+            ),
             move_: shader(
                 "move drops",
                 &[BODIES, FORCES, include_str!("shaders/liquid/move.wgsl")],
@@ -474,6 +484,8 @@ impl Pool {
             near: gpu.buffer("where drops are near", room.blocks * 2, none),
             list: gpu.buffer("parts near drops", (room.blocks * 64 + 1) * 2, none),
             parts: gpu.buffer("groups of parts", 4, Usage::INDIRECT),
+            wet: gpu.buffer("parts with liquid", (room.blocks * 64 + 1) * 2, none),
+            wets: gpu.buffer("groups with liquid", 7, Usage::INDIRECT),
             slopes: gpu.buffer("slopes of surface", cells, none),
             pieces: gpu.buffer("pieces of surface", pieces(room), none),
             call: gpu.buffer("how many pieces", 5, Usage::INDIRECT),
@@ -530,6 +542,8 @@ impl Pool {
                 near: &self.near,
                 list: &self.list,
                 parts: &self.parts,
+                wet: &self.wet,
+                wets: &self.wets,
                 pieces: &self.pieces,
                 slopes: &self.slopes,
                 call: &self.call,
@@ -614,7 +628,7 @@ impl Pool {
         };
         encoder.clear_buffer(&self.tallies, 0, None);
         encoder.clear_buffer(&self.crowd, 0, None);
-        for buffer in [&self.near, &self.call, &self.parts] {
+        for buffer in [&self.near, &self.call, &self.parts, &self.wets] {
             encoder.clear_buffer(buffer, 0, None);
         }
         {
@@ -666,6 +680,8 @@ impl Pool {
         {
             let pass = &mut gpu.compute(encoder, "pressure: before");
             near(pass, &k.openings, &d.openings);
+            near(pass, &k.tell_wet, &d.tell_wet);
+            k.told_wet.once(pass, &d.told_wet);
             near(pass, &k.carry, &d.carry);
             near(pass, &k.gather_sides, &d.gather_sides);
         }

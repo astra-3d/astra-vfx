@@ -28,10 +28,11 @@ fn wipe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
         atomicStore(&cells[at + k], 0u);
     }
 }
-// Tells all parts that are within a cell and a half of a drop.
-fn tell(p: vec3<f32>) {
-    let low = max(vec3<i32>(floor(p - 1.5)), vec3(0)) >> vec3(1u);
-    let high = min(vec3<i32>(floor(p + 1.5)), vec3(SPAN - 1)) >> vec3(1u);
+// Tells all parts near a cell with drops: one cell away, and two on the lower side, where the
+// surface may have a corner.
+fn tell(cell: vec3<i32>) {
+    let low = max(cell - 2, vec3(0)) >> vec3(1u);
+    let high = min(cell + 1, vec3(SPAN - 1)) >> vec3(1u);
     for (var z = low.z; z <= high.z; z++) {
         for (var y = low.y; y <= high.y; y++) {
             for (var x = low.x; x <= high.x; x++) {
@@ -51,10 +52,11 @@ fn tell(p: vec3<f32>) {
         }
     }
 }
-fn add(at: u32, d: Drop) {
+// Says whether it is the first one in its cell.
+fn add(at: u32, d: Drop) -> bool {
     let within = vec3<u32>(fract(place_of(d)) * 255. + 0.5);
     let v = vec3<i32>(round(clamp(speed_of(d), vec3(-400.), vec3(400.)) * 4096.));
-    atomicAdd(&cells[at], 1u | (within.x << 16u));
+    let there = atomicAdd(&cells[at], 1u | (within.x << 16u));
     atomicAdd(&cells[at + 1u], within.y | (within.z << 16u));
     atomicAdd(&cells[at + 2u], bitcast<u32>(v.x));
     atomicAdd(&cells[at + 3u], bitcast<u32>(v.y));
@@ -65,6 +67,7 @@ fn add(at: u32, d: Drop) {
         atomicAdd(&cells[at + 5u], c.r | (c.g << 16u));
         atomicAdd(&cells[at + 6u], c.b);
     }
+    return (there & 0xffffu) == 0u;
 }
 @compute @workgroup_size(64)
 fn collect(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -75,8 +78,9 @@ fn collect(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = vec3<i32>(place_of(d));
     let block = map[block_number(c >> vec3(3u))];
     if block != 0u {
-        add(((block - 1u) * 512u + in_block(c)) * 7u, d);
-        tell(place_of(d));
+        if add(((block - 1u) * 512u + in_block(c)) * 7u, d) {
+            tell(c);
+        }
     }
 }
 
@@ -131,8 +135,9 @@ fn pour(f: Feed, b: Body, c: vec3<i32>, at: u32, there: u32, which: u32) {
         let slot = atomicAdd(&count_new[0], 1u);
         if slot < DROPS {
             drops[slot] = d;
-            add(at * 7u, d);
-            tell(p);
+            if add(at * 7u, d) {
+                tell(c);
+            }
         }
     }
 }

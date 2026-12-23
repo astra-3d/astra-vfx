@@ -57,3 +57,38 @@ fn empty_skin(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation
         paint[at] = 0u;
     }
 }
+
+// The same again for those parts that have liquid, of which there are far fewer.
+@group(0) @binding(20) var<storage, read_write> wet_new: array<vec2<u32>>;
+// Groups for 32 parts each, how many parts there are, and groups for 64 parts each.
+@group(0) @binding(21) var<storage, read_write> wets: array<atomic<u32>>;
+var<workgroup> found: atomic<u32>;
+var<workgroup> which: u32;
+@compute @workgroup_size(256)
+fn tell_wet(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
+    let cell = near_cell(group.x, i);
+    if cell.is_there && open[cell.at] != 0u {
+        atomicOr(&found, 1u << (i >> 3u));
+    }
+    workgroupBarrier();
+    if i == 0u {
+        which = atomicLoad(&found);
+        first = atomicAdd(&wets[3], countOneBits(which));
+    }
+    let word = workgroupUniformLoad(&which);
+    let start = workgroupUniformLoad(&first);
+    if i < 32u && ((word >> i) & 1u) == 1u {
+        wet_new[start + countOneBits(word & ((1u << i) - 1u)) + 1u] = list[group.x * 32u + i + 1u];
+    }
+}
+@compute @workgroup_size(1)
+fn told_wet() {
+    let all_ = atomicLoad(&wets[3]);
+    wet_new[0] = vec2(all_, 0u);
+    atomicStore(&wets[0], (all_ + 31u) / 32u);
+    atomicStore(&wets[4], (all_ + 63u) / 64u);
+    for (var k = 1u; k < 3u; k++) {
+        atomicStore(&wets[k], 1u);
+        atomicStore(&wets[k + 4u], 1u);
+    }
+}

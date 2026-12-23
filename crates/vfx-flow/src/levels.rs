@@ -64,12 +64,16 @@ pub struct Programs {
     level: Level,
     relax: [Arc<Kernel>; 2],
     coarser: Option<[Arc<Kernel>; 3]>,
+    /// Each half of its cells, and the way from the coarser one, for a list of parts.
+    listed: Option<[Arc<Kernel>; 3]>,
 }
 #[derive(Clone)]
 struct Work {
     level: Level,
     relax: [Call; 2],
     coarser: Option<[Call; 3]>,
+    /// With the groups for the list.
+    listed: Option<([Call; 3], Buffer)>,
 }
 /// Solves the pressure on coarser and coarser grids.
 #[derive(Clone)]
@@ -83,7 +87,11 @@ impl Levels {
     }
     /// `airy` where cells that are not open are air and not solid.
     pub fn kernels(gpu: &Gpu, blocks: u32, airy: bool) -> Vec<Programs> {
-        let pieces = [GRID, include_str!("shaders/levels.wgsl")];
+        let pieces = [
+            GRID,
+            crate::liquid::PARTS,
+            include_str!("shaders/levels.wgsl"),
+        ];
         let shader = Shader::new(gpu, "levels", &pieces);
         let levels = Level::all(blocks);
         let programs = levels.iter().enumerate().map(|(i, level)| {
@@ -122,7 +130,21 @@ impl Levels {
                     Arc::new(shader.kernel(entry, &constants))
                 })
             });
+            // Little of a liquid's space is liquid, so on the finest level it lists its cells.
+            let listed = (airy && i == 0).then(|| {
+                [
+                    ("relax_listed", 0.),
+                    ("relax_listed", 1.),
+                    ("go_up_listed", 0.),
+                ]
+                .map(|(entry, color)| {
+                    let mut constants = constants.clone();
+                    constants.push(("COLOR", color));
+                    Arc::new(shader.kernel(entry, &constants))
+                })
+            });
             Programs {
+                listed,
                 level: *level,
                 relax,
                 coarser,
@@ -131,7 +153,15 @@ impl Levels {
         programs.collect()
     }
     /// With the map, the places, the pressure, its sides and how open faces are.
-    pub fn new(programs: &[Programs], buffers: [(u32, &Buffer); 5]) -> Self {
+    /// Also the list of cells that have to be solved, with its groups, for those that are
+    /// `airy`.
+    pub fn new(
+        programs: &[Programs],
+        buffers: [(u32, &Buffer); 5],
+        list: Option<[&Buffer; 2]>,
+    ) -> Self {
+        let listed = list.map(|[list, _]| (17, list));
+        let buffers: Vec<_> = buffers.into_iter().chain(listed).collect();
         // Each program gets only what it uses.
         let call = |kernel: &Arc<Kernel>, uses: &[u32]| {
             let data = buffers.iter().filter(|(i, _)| uses.contains(i));
@@ -142,6 +172,15 @@ impl Levels {
         let all = [2, 3, 10, 11, 12];
         let works = programs.iter().map(|p| Work {
             level: p.level,
+            listed: p
+                .listed
+                .as_ref()
+                .zip(list)
+                .map(|([a, b, up], [_, groups])| {
+                    let relax = [2, 10, 11, 12, 17];
+                    let calls = [call(a, &relax), call(b, &relax), call(up, &[2, 10, 12, 17])];
+                    (calls, groups.clone())
+                }),
             relax: p.relax.each_ref().map(|k| call(k, &all)),
             coarser: p.coarser.as_ref().map(|[down, up, widen]| {
                 [
@@ -166,7 +205,12 @@ impl Levels {
         let relax = |pass: &mut ComputePass<'_>, work: &Work, times, first: usize| {
             for _ in 0..times {
                 for color in [first, 1 - first] {
-                    work.level.run(true, &work.relax[color], pass, groups);
+                    if let Some((calls, groups)) = &work.listed {
+                        let Call(kernel, data) = &calls[color];
+                        kernel.run(pass, data, groups, 4 * 4);
+                    } else {
+                        work.level.run(true, &work.relax[color], pass, groups);
+                    }
                 }
             }
         };
@@ -181,7 +225,11 @@ impl Levels {
         }
         for work in self.0.iter().rev() {
             if let Some([_, up, _]) = &work.coarser {
-                work.level.run(false, up, pass, groups);
+                if let Some(([_, _, Call(kernel, data)], groups)) = &work.listed {
+                    kernel.run(pass, data, groups, 0);
+                } else {
+                    work.level.run(false, up, pass, groups);
+                }
                 // In the other order, so that neither half is better off.
                 relax(pass, work, RELAX, 1);
             }

@@ -316,7 +316,7 @@ impl Pool {
                 (11, &sides),
                 (12, &open),
             ];
-            let levels = Levels::new(&levels, buffers);
+            let levels = Levels::new(&levels, buffers, None);
             let parts = (&marks, &sums, &drift, &sides, &open);
             Data::new(&kernels, old, new, parts, &lists, levels)
         });
