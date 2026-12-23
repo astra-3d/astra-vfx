@@ -5,7 +5,6 @@
 // and not from drops). Where there are many it is smoothed further, and single drops stay.
 @group(0) @binding(0) var<uniform> step_: Step;
 @group(0) @binding(2) var<storage, read> map: array<u32>;
-@group(0) @binding(3) var<storage, read> places: array<u32>;
 @group(0) @binding(4) var<storage, read> cells: array<u32>;
 @group(0) @binding(5) var<storage, read_write> skin: array<u32>;
 @group(0) @binding(6) var<storage, read_write> paint: array<u32>;
@@ -24,12 +23,6 @@ const DROP = 0.75;
 // As far as anything is known.
 const FAR = 1.5;
 
-@group(0) @binding(9) var<storage, read> near_: array<u32>;
-// Whether drops are near a cell. If not, there is nothing to do for it.
-fn is_near(at: u32) -> bool {
-    let part = part_of(vec3<u32>(cell_of(at)));
-    return ((near_[(at >> 9u) * 2u + (part >> 5u)] >> (part & 31u)) & 1u) == 1u;
-}
 fn next_to(at: u32, c: vec3<i32>, d: vec3<i32>) -> u32 {
     let k = (c & vec3(7)) + d;
     if all(k >= vec3(0)) && all(k < vec3(8)) {
@@ -44,13 +37,12 @@ fn next_to(at: u32, c: vec3<i32>, d: vec3<i32>) -> u32 {
 }
 @compute @workgroup_size(256)
 fn skin_of(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
-    if !is_near(at) {
-        skin[at] = pack2x16float(vec2(FAR, 0.));
-        paint[at] = 0u;
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let at = cell.at;
+    let c = cell.c;
     var sum = vec3(0.);
     var all_ = 0.;
     var color = vec3(0.);
@@ -91,8 +83,12 @@ fn skin_of(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
 // around it. `skin` gets the corners here: how far along each axis, 10 bits each.
 @compute @workgroup_size(256)
 fn net(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
+        return;
+    }
+    let at = cell.at;
+    let c = cell.c;
     var v: array<f32, 8>;
     var inside = 0u;
     for (var n = 0u; n < 8u; n++) {
@@ -145,14 +141,18 @@ fn net_done() {
 }
 @compute @workgroup_size(256)
 fn smooth_(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
+        return;
+    }
+    let at = cell.at;
     let mine = unpack2x16float(skin_old[at]);
     if mine.y == 0. {
         // Far from everything, and so not smoothed.
         skin[at] = skin_old[at];
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let c = cell.c;
     var sum = 0.;
     for (var side = 0u; side < 6u; side++) {
         let other = next_to(at, c, axis_of(side >> 1u) * (i32(side & 1u) * 2 - 1));

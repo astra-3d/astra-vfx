@@ -11,7 +11,6 @@ struct Fleck {
     life: f32,
 }
 @group(0) @binding(1) var<storage, read_write> foam: array<Fleck>;
-@group(0) @binding(3) var<storage, read> places: array<u32>;
 @group(0) @binding(7) var<storage, read> cells: array<u32>;
 @group(0) @binding(9) var<storage, read> skin: array<u32>;
 // The roots of red, green and blue of the paint where it came up, and a number by chance.
@@ -132,12 +131,16 @@ fn chance(bits: u32) -> f32 {
 }
 @compute @workgroup_size(256)
 fn froth(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
+        return;
+    }
+    let at = cell.at;
     let many = f32(cells[at * 7u] & 0xffffu);
     if many == 0. || abs(unpack2x16float(skin[at]).x) > 0.6 {
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let c = cell.c;
     var bits = mix_bits(u32(c.x + SPAN * (c.y + SPAN * c.z)) ^ mix_bits(step_.seed + step_.turn * 977u));
     if (bits & 3u) != 0u {
         return;

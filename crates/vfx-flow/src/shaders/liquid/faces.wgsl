@@ -7,7 +7,6 @@
 @group(0) @binding(5) var<storage, read_write> before: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read_write> flow: array<vec2<u32>>;
 @group(0) @binding(7) var<storage, read> from_: array<vec2<u32>>;
-@group(0) @binding(8) var<storage, read> near_: array<u32>;
 @group(0) @binding(9) var<storage, read> pressure_old: array<f32>;
 @group(0) @binding(10) var<storage, read_write> pressure: array<f32>;
 @group(0) @binding(11) var<storage, read_write> sides: array<f32>;
@@ -16,11 +15,6 @@
 @group(0) @binding(14) var<storage, read> skin: array<u32>;
 @group(0) @binding(15) var<storage, read> forces: array<Force>;
 
-// Whether drops are near a cell. If not, there is nothing to do for it.
-fn is_near(at: u32) -> bool {
-    let part = part_of(vec3<u32>(cell_of(at)));
-    return ((near_[(at >> 9u) * 2u + (part >> 5u)] >> (part & 31u)) & 1u) == 1u;
-}
 fn spot(c: vec3<i32>) -> u32 {
     if is_outside(c) {
         return NONE;
@@ -45,13 +39,12 @@ fn drops_in(at: u32) -> u32 {
 
 @compute @workgroup_size(256)
 fn faces(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
-    if !is_near(at) {
-        before[at] = vec2(0u);
-        flow[at] = vec2(0u);
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let at = cell.at;
+    let c = cell.c;
     var sum = vec3(0.);
     var all_ = vec3(0.);
     for (var n = 0; n < 27; n++) {
@@ -235,12 +228,16 @@ fn tension_at(at: u32, c: vec3<i32>) -> f32 {
 // pressure is that of tension. The last 8 bits tell how much the surface bulges.
 @compute @workgroup_size(256)
 fn openings(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
+        return;
+    }
+    let at = cell.at;
     if drops_in(at) == 0u {
         open[at] = 0u;
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let c = cell.c;
     var bent = 0u;
     if step_.pull > 0. {
         bent = bitcast<u32>(i32(round(bulge(at, c) * 127.))) << 24u;
@@ -273,16 +270,20 @@ fn openings(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
 }
 @compute @workgroup_size(256)
 fn carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
+        return;
+    }
+    let at = cell.at;
     var p = 0.;
     if open[at] != 0u {
-        let id = map_old[places[at >> 9u]];
+        let id = map_old[block_number(cell.c >> vec3(3u))];
         if id != 0u {
             p = pressure_old[(id - 1u) * 512u + (at & 511u)];
         }
-    } else if step_.pull > 0. && is_near(at) {
+    } else if step_.pull > 0. {
         // The levels leave this as it is, and take it for what is outside.
-        p = tension_at(at, block_at(places[at >> 9u]) * 8 + cell_of(at));
+        p = tension_at(at, cell.c);
     }
     pressure[at] = p;
 }
@@ -290,13 +291,17 @@ fn carry(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
 const PART = 0.12;
 @compute @workgroup_size(256)
 fn gather_sides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
+        return;
+    }
+    let at = cell.at;
     let faces = open[at];
     if faces == 0u {
         sides[at] = 0.;
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let c = cell.c;
     let v = unpacked(flow[at]).v;
     var out = 0.;
     let mine = f32(drops_in(at));
@@ -335,11 +340,12 @@ fn gather_sides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
 
 @compute @workgroup_size(256)
 fn press(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
-    if !is_near(at) {
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let at = cell.at;
+    let c = cell.c;
     var f = unpacked(flow[at]);
     f.known = 0u;
     for (var k = 0u; k < 3u; k++) {
@@ -375,15 +381,16 @@ fn press(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
 override ROUND: u32 = 1;
 @compute @workgroup_size(256)
 fn extend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) i: u32) {
-    let at = group.x * 256u + i;
-    if !is_near(at) {
+    let cell = near_cell(group.x, i);
+    if !cell.is_there {
         return;
     }
+    let at = cell.at;
     var f = unpacked(flow[at]);
     if how_known(f.known, 0u) != 0u && how_known(f.known, 1u) != 0u && how_known(f.known, 2u) != 0u {
         return;
     }
-    let c = block_at(places[at >> 9u]) * 8 + cell_of(at);
+    let c = cell.c;
     var sum = vec3(0.);
     var all_ = vec3(0.);
     for (var side = 0u; side < 6u; side++) {

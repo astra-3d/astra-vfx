@@ -32,6 +32,7 @@ fn pieces(room: &LiquidRoom) -> u32 {
 }
 
 const STEP: &str = include_str!("shaders/liquid/step.wgsl");
+const PARTS: &str = include_str!("shaders/liquid/parts.wgsl");
 
 /// All liquids of an effect.
 pub struct Liquids {
@@ -217,6 +218,9 @@ struct Pool {
     /// Where spray is, for its tension.
     herds: Buffer,
     near: Buffer,
+    /// The parts of blocks that drops are near, and the groups for them.
+    list: Buffer,
+    parts: Buffer,
     pieces: Buffer,
     slopes: Buffer,
     call: Buffer,
@@ -275,23 +279,27 @@ programs! {
     wipe: cells "wipe" [4 cells];
     collect: cells "collect" [0 head, 2 map, 4 cells, 5 drops, 6 count, 8 paints, 9 near];
     feed: cells "feed" [0 head, 2 map, 3 places, 4 cells, 5 drops, 7 count, 8 paints, 9 near, 13 bodies, 14 feeds];
+    tell_all: listing "tell_all" [3 places, 8 near, 18 list, 19 parts];
+    told: listing "told" [18 list, 19 parts];
+    empty_flow: listing "empty_flow" [8 near, 6 flow, 10 pressure, 12 open];
+    empty_skin: listing "empty_skin" [8 near, 14 skin, 15 skin_spare, 16 paint];
     herd: spray "herd" [0 head, 2 map, 4 drops, 8 count, 9 herds];
     flock: spray "flock" [0 head, 2 map, 4 drops, 8 count, 9 herds];
-    faces: faces "faces" [0 head, 2 map, 3 places, 4 cells, 5 before, 6 flow, 8 near, 13 bodies, 15 forces];
-    openings: faces "openings" [0 head, 1 map_old, 2 map, 3 places, 4 cells, 7 flow, 12 open, 13 bodies, 14 skin];
-    carry: faces "carry" [0 head, 1 map_old, 2 map, 3 places, 8 near, 9 pressure_old, 10 pressure, 12 open];
-    gather_sides: faces "gather_sides" [0 head, 2 map, 3 places, 4 cells, 6 flow, 11 sides, 12 open];
-    press: faces "press" [2 map, 3 places, 6 flow, 8 near, 10 pressure, 12 open];
-    extend: faces "extend" [2 map, 3 places, 6 flow, 8 near];
-    extend_more: faces "extend 2" [2 map, 3 places, 6 flow, 8 near];
+    faces: faces "faces" [0 head, 2 map, 4 cells, 5 before, 6 flow, 13 bodies, 15 forces, 17 list];
+    openings: faces "openings" [0 head, 1 map_old, 2 map, 4 cells, 7 flow, 12 open, 13 bodies, 14 skin, 17 list];
+    carry: faces "carry" [0 head, 1 map_old, 2 map, 9 pressure_old, 10 pressure, 12 open, 17 list];
+    gather_sides: faces "gather_sides" [0 head, 2 map, 4 cells, 6 flow, 11 sides, 12 open, 17 list];
+    press: faces "press" [2 map, 6 flow, 10 pressure, 12 open, 17 list];
+    extend: faces "extend" [2 map, 6 flow, 17 list];
+    extend_more: faces "extend 2" [2 map, 6 flow, 17 list];
     move_: move_ "move_" [0 head, 2 map, 4 drops, 5 before, 6 flow, 8 count, 13 bodies, 15 forces];
-    skin: skin "skin_of" [2 map, 3 places, 4 cells, 5 skin, 6 paint, 9 near];
-    smooth: skin "smooth_" [2 map, 3 places, 7 skin, 5 skin_spare];
-    smooth_back: skin "smooth_" [2 map, 3 places, 7 skin_spare, 5 skin];
-    net: skin "net" [2 map, 3 places, 7 skin, 5 skin_spare, 8 pieces, 10 call, 11 slopes];
+    skin: skin "skin_of" [2 map, 4 cells, 5 skin, 6 paint, 17 list];
+    smooth: skin "smooth_" [2 map, 7 skin, 5 skin_spare, 17 list];
+    smooth_back: skin "smooth_" [2 map, 7 skin_spare, 5 skin, 17 list];
+    net: skin "net" [2 map, 7 skin, 5 skin_spare, 8 pieces, 10 call, 11 slopes, 17 list];
     net_done: skin "net_done" [10 call];
     drift: foam "drift" [0 head, 1 foam, 2 map, 5 before, 6 flow, 9 skin, 13 bodies, 15 forces];
-    froth: foam "froth" [0 head, 1 foam, 2 map, 3 places, 7 cells, 9 skin, 10 tints, 11 newest, 12 paint];
+    froth: foam "froth" [0 head, 1 foam, 2 map, 7 cells, 9 skin, 10 tints, 11 newest, 12 paint, 17 list];
 }
 struct Buffers<'a> {
     head: &'a Buffer,
@@ -312,6 +320,8 @@ struct Buffers<'a> {
     crowd: &'a Buffer,
     herds: &'a Buffer,
     near: &'a Buffer,
+    list: &'a Buffer,
+    parts: &'a Buffer,
     pieces: &'a Buffer,
     slopes: &'a Buffer,
     call: &'a Buffer,
@@ -338,6 +348,7 @@ struct Shaders {
     move_: Shader,
     skin: Shader,
     spray: Shader,
+    listing: Shader,
     foam: Shader,
     sizes: [(&'static str, f64); 2],
     pieces: f64,
@@ -359,12 +370,13 @@ impl Shaders {
         Self {
             drops: shader("drops", &[BODIES, drops, &place]),
             cells: shader("cells of liquid", &[BODIES, cells]),
-            faces: shader("faces", &[BODIES, FORCES, faces]),
+            faces: shader("faces", &[BODIES, FORCES, PARTS, faces]),
+            listing: shader("listing", &[include_str!("shaders/liquid/listing.wgsl")]),
             move_: shader(
                 "move drops",
                 &[BODIES, FORCES, include_str!("shaders/liquid/move.wgsl")],
             ),
-            skin: shader("skin", &[include_str!("shaders/liquid/skin.wgsl")]),
+            skin: shader("skin", &[PARTS, include_str!("shaders/liquid/skin.wgsl")]),
             spray: shader(
                 "spray",
                 &[BODIES, include_str!("shaders/liquid/spray.wgsl")],
@@ -374,6 +386,7 @@ impl Shaders {
                 &[
                     BODIES,
                     FORCES,
+                    PARTS,
                     include_str!("shaders/liquid/move.wgsl"),
                     include_str!("shaders/liquid/foam.wgsl"),
                 ],
@@ -411,6 +424,9 @@ impl Shaders {
     }
     fn foam(&self, entry: &str) -> Kernel {
         self.foam.kernel(entry, &[])
+    }
+    fn listing(&self, entry: &str) -> Kernel {
+        self.listing.kernel(entry, &[])
     }
     fn spray(&self, entry: &str) -> Kernel {
         self.spray.kernel(entry, &[])
@@ -456,6 +472,8 @@ impl Pool {
             crowd: gpu.buffer("drops in blocks", MAP, none),
             herds: gpu.buffer("where spray is", (1 << 16) * 7, none),
             near: gpu.buffer("where drops are near", room.blocks * 2, none),
+            list: gpu.buffer("parts near drops", (room.blocks * 64 + 1) * 2, none),
+            parts: gpu.buffer("groups of parts", 4, Usage::INDIRECT),
             slopes: gpu.buffer("slopes of surface", cells, none),
             pieces: gpu.buffer("pieces of surface", pieces(room), none),
             call: gpu.buffer("how many pieces", 5, Usage::INDIRECT),
@@ -510,6 +528,8 @@ impl Pool {
                 crowd: &self.crowd,
                 herds: &self.herds,
                 near: &self.near,
+                list: &self.list,
+                parts: &self.parts,
                 pieces: &self.pieces,
                 slopes: &self.slopes,
                 call: &self.call,
@@ -588,9 +608,13 @@ impl Pool {
         let drops = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
             kernel.run(pass, data, &new.count, 4);
         };
+        // And for those cells that drops are near.
+        let near = |pass: &mut ComputePass<'_>, kernel: &Kernel, data: &BindGroup| {
+            kernel.run(pass, data, &self.parts, 0);
+        };
         encoder.clear_buffer(&self.tallies, 0, None);
         encoder.clear_buffer(&self.crowd, 0, None);
-        for buffer in [&self.near, &self.call] {
+        for buffer in [&self.near, &self.call, &self.parts] {
             encoder.clear_buffer(buffer, 0, None);
         }
         {
@@ -617,6 +641,12 @@ impl Pool {
                 k.count_fed.once(pass, &d.count_fed);
             }
         }
+        {
+            let pass = &mut gpu.compute(encoder, "parts");
+            cells(pass, &k.tell_all, &d.tell_all);
+            k.told.once(pass, &d.told);
+            cells(pass, &k.empty_flow, &d.empty_flow);
+        }
         if liquid.tension > 0. {
             encoder.clear_buffer(&self.herds, 0, None);
             let pass = &mut gpu.compute(encoder, "spray");
@@ -625,7 +655,7 @@ impl Pool {
         }
         {
             let pass = &mut gpu.compute(encoder, "faces");
-            cells(pass, &k.faces, &d.faces);
+            near(pass, &k.faces, &d.faces);
         }
         if liquid.thickness > 0. {
             let pass = &mut gpu.compute(encoder, "thicken");
@@ -635,9 +665,9 @@ impl Pool {
         }
         {
             let pass = &mut gpu.compute(encoder, "pressure: before");
-            cells(pass, &k.openings, &d.openings);
-            cells(pass, &k.carry, &d.carry);
-            cells(pass, &k.gather_sides, &d.gather_sides);
+            near(pass, &k.openings, &d.openings);
+            near(pass, &k.carry, &d.carry);
+            near(pass, &k.gather_sides, &d.gather_sides);
         }
         {
             let pass = &mut gpu.compute(encoder, "pressure: levels");
@@ -646,9 +676,9 @@ impl Pool {
         }
         {
             let pass = &mut gpu.compute(encoder, "pressure: after");
-            cells(pass, &k.press, &d.press);
-            cells(pass, &k.extend, &d.extend);
-            cells(pass, &k.extend_more, &d.extend_more);
+            near(pass, &k.press, &d.press);
+            near(pass, &k.extend, &d.extend);
+            near(pass, &k.extend_more, &d.extend_more);
         }
         {
             let pass = &mut gpu.compute(encoder, "move");
@@ -656,16 +686,17 @@ impl Pool {
         }
         {
             let pass = &mut gpu.compute(encoder, "skin");
-            cells(pass, &k.skin, &d.skin);
-            cells(pass, &k.smooth, &d.smooth);
-            cells(pass, &k.smooth_back, &d.smooth_back);
-            cells(pass, &k.net, &d.net);
+            cells(pass, &k.empty_skin, &d.empty_skin);
+            near(pass, &k.skin, &d.skin);
+            near(pass, &k.smooth, &d.smooth);
+            near(pass, &k.smooth_back, &d.smooth_back);
+            near(pass, &k.net, &d.net);
             k.net_done.once(pass, &d.net_done);
         }
         if self.room.foam {
             let pass = &mut gpu.compute(encoder, "foam");
             k.drift.times(pass, &d.drift, FLECKS / 64);
-            cells(pass, &k.froth, &d.froth);
+            near(pass, &k.froth, &d.froth);
         }
         self.watches[0].record(encoder, &new.groups, 24 * 4);
         self.watches[1].record(encoder, &new.count, 4 * 4);
