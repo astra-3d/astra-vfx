@@ -1,6 +1,7 @@
 //! The menus on top and the line at the bottom.
 
 use crate::document::{Document, Edit};
+use crate::export;
 use crate::files;
 use crate::look::{self, IconText};
 use crate::view::{Side, picture};
@@ -191,6 +192,9 @@ fn file(d: Document) -> Vec<MenuEntry> {
         })
         .shortcut(keys("⇧S")),
         item("Save a picture of the 3D view…", move |cx| picture(cx, d)),
+        item("Export a picture sheet…", move |cx| {
+            export::ask_for_sheet(cx, d, None);
+        }),
         MenuEntry::separator(),
         item("Quit", move |cx| {
             files::before_leaving(cx, d, |cx| cx.window_action(WindowAction::Close));
@@ -382,7 +386,11 @@ impl Widget for Status {
         let corner = Point::new(start.round(), y(facts.size().height));
         cx.list().text(corner, &facts, look::LABEL);
         let mut x = r.x() + 12.;
-        if let Some(note) = self.document.note() {
+        let job = self.document.job.get();
+        if job.is_some() {
+            cx.request_animation();
+        }
+        if let Some(note) = job.map(|j| j.says()).or_else(|| self.document.note()) {
             let room = (start - 20. - x).max(0.);
             let note = texts[0].get_elided(cx.fonts(), &note, &style, room);
             let corner = Point::new(x, y(note.size().height));
@@ -404,6 +412,16 @@ impl Widget for Status {
                 .text(Point::new(next.round(), y), &does, look::WIRE);
             x = end + 18.;
         }
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        if !matches!(event, Event::AnimationFrame { .. }) {
+            return Propagation::Continue;
+        }
+        if export::look(self.document) {
+            cx.request_animation();
+        }
+        cx.request_paint();
+        Propagation::Stop
     }
     fn label(&self) -> Option<String> {
         Some(untrack(|| {

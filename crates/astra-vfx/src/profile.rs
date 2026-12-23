@@ -19,8 +19,8 @@ use vfx_plan::{Plan, STEP};
 /// is done this often, and the fastest turn counts.
 const AGAIN: u32 = 3;
 /// How many steps of an effect without an end are measured, and the most of any.
-const ENDLESS: u32 = 240;
-const MOST: u32 = 600;
+pub const ENDLESS: u32 = 240;
+pub const MOST: u32 = 600;
 /// Steps that are handed in before their times are read, so that the card has no time to rest.
 const BATCH: u32 = 8;
 /// How long a step and its picture may take for 60 pictures in a second.

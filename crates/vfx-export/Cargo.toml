@@ -1,0 +1,17 @@
+[package]
+name = "vfx-export"
+description = "Turns the effects of Astra VFX into files for games and film"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+vfx-draw.workspace = true
+vfx-gpu.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

@@ -2,6 +2,7 @@
 
 use crate::curves;
 use crate::document::Document;
+use crate::export;
 use crate::look::{self, IconText};
 use crate::parts::{button, changing, choice, dashes, on_change};
 use astra::layout::{Align, Extent, SizeHint};
@@ -187,6 +188,20 @@ fn sheet(document: Document, node: &Node, many: usize) -> Element {
     let mut rows = vec![head(document, node, many)];
     for property in node.kind().properties() {
         add(&mut rows, document, node, property);
+    }
+    if node.kind() == Kind::Sheet && many == 1 {
+        let id = node.id();
+        let write = Button::with_context("Write the picture…", move |cx| {
+            export::ask_for_sheet(cx, document, Some(id));
+        });
+        rows.push(
+            Flex::row()
+                .padding(Insets::symmetric(SIDE, 8.))
+                .with([write.into()]),
+        );
+        rows.push(text(
+            "All frames are seen from the side that the 3D view looks from, as near as everything fits.",
+        ));
     }
     if rows.len() == 1 {
         rows.push(text("Nothing can be set here."));

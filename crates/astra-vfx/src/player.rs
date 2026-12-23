@@ -257,6 +257,8 @@ pub struct Solvers {
     /// Whether they are as this plan leads to from the beginning, with no edit on the way.
     pure: bool,
     pure_wet: bool,
+    /// Whether steps are kept at all.
+    keeps: bool,
 }
 impl Solvers {
     pub fn new(gpu: Gpu) -> Self {
@@ -274,7 +276,13 @@ impl Solvers {
             wet: 0,
             pure: true,
             pure_wet: true,
+            keeps: true,
         }
+    }
+    /// Keeps no steps, for playing once from the beginning to the end.
+    pub fn without_going_back(mut self) -> Self {
+        self.keeps = false;
+        self
     }
     pub fn is_on(&self, gpu: &Gpu) -> bool {
         self.gpu.device == gpu.device
@@ -291,7 +299,8 @@ impl Solvers {
         let again = edited && (!self.flow.prepare(plan) || !playing);
         if edited {
             self.pure = false;
-            let [gas, wet] = [!plan.gas.is_empty(), !plan.liquids.is_empty()];
+            let [gas, wet] =
+                [!plan.gas.is_empty(), !plan.liquids.is_empty()].map(|b| b && self.keeps);
             let share = KEPT / if gas && wet { 2 } else { 1 };
             self.kept.clear(if gas { share } else { 0 });
             self.kept_wet.clear(if wet { share } else { 0 });

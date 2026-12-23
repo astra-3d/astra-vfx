@@ -1,6 +1,7 @@
 //! The open effect with its history. Every edit goes through it.
 
 use crate::board::{Board, End, holds, new_size};
+use crate::export::Job;
 use crate::files::Keeper;
 use crate::player::Player;
 use crate::profiler::Measuring;
@@ -85,6 +86,8 @@ pub struct Document {
     note: Signal<Option<String>>,
     pub layout: Layout,
     pub measuring: Measuring,
+    /// A file that is being written.
+    pub job: Signal<Option<Job>>,
     /// Keeps a copy of what is not saved.
     keeper: Signal<Option<Rc<Keeper>>>,
 }
@@ -109,6 +112,7 @@ impl Document {
             note: signal(None),
             layout: Layout::new(),
             measuring: Measuring::new(),
+            job: signal(None),
             keeper: signal(None),
         }
     }

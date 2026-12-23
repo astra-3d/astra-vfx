@@ -1,6 +1,7 @@
 //! The 3D view: what the effect looks like and the outlines of its shapes.
 
 use crate::document::Document;
+use crate::export::{ask, write_png};
 use crate::hands::hands;
 use crate::look;
 use crate::player::{Moment, Solvers};
@@ -11,7 +12,7 @@ use astra::render::{GpuContext, Renderer, wgpu};
 use astra::ui::{ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Ui, Widget};
 use astra::viewport::Viewport;
 use astra::widgets::Dialog;
-use astra::{Color, FileDialogMode, FileDialogRequest, Size};
+use astra::{Color, Size};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::path::Path;
 use std::sync::Arc;
@@ -134,18 +135,9 @@ impl Side {
 
 /// Asks for a file and draws the 3D view into it, twice as large as most screens.
 pub fn picture(cx: &mut EventCx<'_>, document: Document) {
-    let ask = FileDialogRequest {
-        title: "Save a picture".into(),
-        mode: FileDialogMode::Save,
-        filters: vec![("PNG".into(), vec!["png".into()])],
-        ..Default::default()
-    };
-    let Some(mut path) = cx.pick_path(&ask) else {
+    let Some(path) = ask(cx, "Save a picture") else {
         return;
     };
-    if path.extension().is_none() {
-        path.set_extension("png");
-    }
     let drawn = untrack(|| {
         // Another window's worth of everything, so that this one is not disturbed.
         let copy = Document::new((*document.effect()).clone(), None);
@@ -179,15 +171,7 @@ pub fn draw(
     let back = look::BAR;
     let drawn = renderer.render_to_image(&gpu, list, width, height, scale, back);
     let (image, _) = drawn.map_err(|e| e.to_string())?;
-    let mut bytes = vec![];
-    let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let written = encoder
-        .write_header()
-        .and_then(|mut w| w.write_image_data(&image.pixels));
-    written.map_err(|e| format!("{}: {e}", path.display()))?;
-    crate::document::write(path, &bytes)?;
+    write_png(path, [image.width, image.height], &image.pixels)?;
     Ok(gpu.adapter_summary())
 }
 

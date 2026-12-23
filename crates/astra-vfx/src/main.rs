@@ -5,6 +5,7 @@
 //! astra-vfx … --write OUT.avfx                 write the effect to a file, no window
 //! astra-vfx … --screenshot OUT.png [--size 1600x900] [--time SECONDS] [--select NODE] [--tab NAME]
 //!                                              draw the window into a picture, no window
+//! astra-vfx … --sheet OUT.png                  write the frames next to each other, no window
 //! astra-vfx … --profile [--size 1600x1300]     say what every part of the effect costs, no window
 //! astra-vfx … --frames N                       open a window, exit after N frames
 //! astra-vfx … --seconds N                      open a window, exit after N seconds
@@ -14,6 +15,7 @@ mod bars;
 mod board;
 mod curves;
 mod document;
+mod export;
 mod files;
 mod graph;
 mod hands;
@@ -41,7 +43,7 @@ use vfx_model::Effect;
 use vfx_model::examples::EXAMPLES;
 
 const USAGE: &str = "usage: astra-vfx [EFFECT.avfx | --example NAME]
-       [--write OUT.avfx | --profile [--size WxH] | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] [--tab NAME] | --frames N | --seconds N]";
+       [--write OUT.avfx | --sheet OUT.png | --profile [--size WxH] | --screenshot OUT.png [--size WxH] [--time SECONDS] [--select NODE] [--tab NAME] | --frames N | --seconds N]";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -49,6 +51,7 @@ struct Args {
     example: Option<String>,
     write: Option<PathBuf>,
     screenshot: Option<PathBuf>,
+    sheet: Option<PathBuf>,
     size: Option<(u32, u32)>,
     frames: Option<u64>,
     time: Option<f32>,
@@ -80,6 +83,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--profile" => found.profile = true,
             "--write" => found.write = Some(value()?.into()),
+            "--sheet" => found.sheet = Some(value()?.into()),
             "--screenshot" => found.screenshot = Some(value()?.into()),
             "--size" => {
                 let v = value()?;
@@ -144,6 +148,11 @@ fn run(args: Args) -> Result<(), String> {
     if let Some(path) = &args.write {
         document::write(path, effect.to_json().as_bytes())?;
         println!("wrote {}", path.display());
+        return Ok(());
+    }
+    if let Some(path) = &args.sheet {
+        let said = export::sheet(&effect, None, None, path, &Default::default())?;
+        println!("{said}");
         return Ok(());
     }
     if args.profile {

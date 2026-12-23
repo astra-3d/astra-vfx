@@ -358,6 +358,7 @@ dependencies = [
  "astra",
  "png",
  "vfx-draw",
+ "vfx-export",
  "vfx-flow",
  "vfx-gpu",
  "vfx-model",
@@ -3105,6 +3106,15 @@ dependencies = [
  "glam",
  "vfx-gpu",
  "vfx-plan",
+ "wgpu",
+]
+
+[[package]]
+name = "vfx-export"
+version = "0.0.0"
+dependencies = [
+ "vfx-draw",
+ "vfx-gpu",
  "wgpu",
 ]
 
