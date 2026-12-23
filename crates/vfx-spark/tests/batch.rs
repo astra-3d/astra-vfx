@@ -6,7 +6,11 @@ use vfx_plan::Plan;
 use vfx_spark::{Batch, Bolts, Instance, Limits, Sparks};
 
 fn particles(rate: f32, trail: f32) -> Arc<Plan> {
+    seeded_particles(rate, trail, Effect::new("Shared").seed)
+}
+fn seeded_particles(rate: f32, trail: f32, seed: u32) -> Arc<Plan> {
     let mut effect = Effect::new("Shared");
+    effect.seed = seed;
     let [shape, source, node, push] = [Kind::Shape, Kind::Source, Kind::Particles, Kind::Push]
         .map(|kind| effect.add(kind, kind.name()).unwrap());
     for (key, n) in [
@@ -153,6 +157,21 @@ fn batched_lightning_matches_the_original() {
             .unwrap(),
         gpu.read_first(&lines.data, lines.count * 8).unwrap()
     );
+    let changed = effect.seed ^ 93;
+    let control = vfx_spark::Inputs::default().seed(changed);
+    let again = batch.advance_with(&[instance(0, 0, 6)], &[control]);
+    effect.seed = changed;
+    let other = Plan::new(&effect);
+    let mut expected = Bolts::new(&gpu);
+    expected.prepare(&other);
+    expected.go(&other, 6);
+    let line = expected.lines().next().unwrap();
+    assert_eq!(line.count, again.pieces);
+    let actual = gpu
+        .read_first(batch.groups().lines, line.count * 8)
+        .unwrap();
+    assert_eq!(actual, gpu.read_first(&line.data, line.count * 8).unwrap());
+    assert_ne!(actual, gpu.read_first(&lines.data, line.count * 8).unwrap());
     let aim = [3., 2., -1.];
     let control = vfx_spark::Inputs::default().aim(aim).unwrap();
     let stats = batch.advance_with(&[instance(0, 0, 6)], &[control]);
@@ -275,4 +294,46 @@ fn field_and_pose_inputs_reject_invalid_values_before_upload() {
     assert!(controls.aim([f32::INFINITY; 3]).is_none());
     assert!(controls.source([0.; 3], [0.; 4]).is_none());
     assert!(controls.ground([0.; 3], [0., f32::NAN, 0., 1.]).is_none());
+}
+
+#[test]
+fn two_seeds_share_a_plan_and_reseeding_replaces_history() {
+    let (gpu, _) = Gpu::headless().unwrap();
+    let plans = [0, 42].map(|seed| seeded_particles(600., 0., seed));
+    let mut pool = Batch::new(
+        &gpu,
+        &plans,
+        Limits {
+            instances: 3,
+            pages: 3,
+            trails: 0,
+            lines: 0,
+        },
+    )
+    .unwrap();
+    let requests = [instance(0, 0, 1), instance(1, 0, 1), instance(2, 1, 1)];
+    for seed in [42, 0] {
+        let inputs = [
+            vfx_spark::Inputs::default(),
+            vfx_spark::Inputs::default().seed(seed),
+        ];
+        let stats = pool.advance_with(&requests, &inputs);
+        assert_eq!(stats.points, 30);
+        pool.publish(|_| true);
+        let groups = pool.groups();
+        let points = gpu.read(groups.points).unwrap();
+        let ranges = gpu.read_first(groups.ranges, groups.count * 8).unwrap();
+        let data = |slot| {
+            let r = ranges
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .find(|r| r[0] == slot)
+                .unwrap();
+            let start = r[2] as usize * 8;
+            &points[start..start + 80]
+        };
+        assert_ne!(data(0), data(2));
+        assert_eq!(data(1), data(if seed == 42 { 2 } else { 0 }));
+    }
 }

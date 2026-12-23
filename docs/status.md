@@ -4,6 +4,8 @@ As of 23 December 2026. Step 1 of the road in [PROJECT.md](../PROJECT.md) is don
 
 ## Works
 
+- Each batch slot can use its own seed for particles, trails and lightning. Omit it to keep the file seed.
+
 - **The document** (`vfx-model`). Nineteen kinds of nodes with their pins and settings, listed in [nodes.md](nodes.md); links that are checked, without circles; gradients and curves; waves, envelopes and curves that drive any number; files that are checked when they are read; three examples.
 - **The window** (`astra-vfx`): the 3D view above the timeline, the graph above the settings. Panels can be resized, hidden, or fill the window.
   - *Files*: new, open, recent files, save, save as, examples, a picture of the 3D view. It asks before something unsaved is lost, and keeps a copy of it, so that a closed window or a crash loses about a second of work.

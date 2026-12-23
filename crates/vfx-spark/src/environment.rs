@@ -39,6 +39,7 @@ impl HeightField {
 /// Extra inputs for a single slot. Omitted values preserve the authored motion.
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct Inputs {
+    pub(super) seed: Option<u32>,
     pub(super) source: Option<Frame>,
     pub(super) ground: Option<Frame>,
     pub(super) aim: Option<[f32; 3]>,
@@ -61,6 +62,13 @@ impl Frame {
 }
 
 impl Inputs {
+    /// Use this seed in place of the document seed. Zero is a valid seed.
+    #[must_use]
+    pub fn seed(mut self, seed: u32) -> Self {
+        self.seed = Some(seed);
+        self
+    }
+
     /// Move and turn newborn particles only. Rotation is a unit quaternion in xyzw order.
     #[must_use]
     pub fn source(mut self, shift: [f32; 3], turn: [f32; 4]) -> Option<Self> {

@@ -117,7 +117,7 @@ struct Asset {
 
 #[derive(Default)]
 struct State {
-    key: Option<(u64, u32)>,
+    key: Option<(u64, u32, u32)>,
     requested: bool,
     work: Option<u32>,
     step: u32,
@@ -540,7 +540,8 @@ impl Batch {
                 stats.dropped += 1;
                 continue;
             }
-            let key = Some((request.serial, request.asset));
+            let seed = input.seed.unwrap_or_else(|| asset.plan.seed());
+            let key = Some((request.serial, request.asset, seed));
             if state.key != key || request.target < state.step {
                 self.pool.release(state);
                 state.key = key;
@@ -588,6 +589,8 @@ impl Batch {
                         if advance && state.count > 0 {
                             let at = d.work.len() - 1;
                             let work = &mut d.work[at];
+                            // Keep the node mix from the shared plan.
+                            work.params.seed ^= seed;
                             if let Some(source) = input.source {
                                 work.params.origin = source.shift;
                                 work.turn = source.turn;
@@ -610,7 +613,7 @@ impl Batch {
                 }
             } else {
                 let first = d.strikes.len();
-                let ok = d.bolts(asset, state, request, self.limits.lines);
+                let ok = d.bolts(asset, state, request, self.limits.lines, seed);
                 if let Some([x, y, z]) = input.aim {
                     for strike in &mut d.strikes[first..] {
                         strike.aim = [x, y, z, 1.];
@@ -636,7 +639,7 @@ impl Batch {
         for &owner in &self.active {
             let state = &mut self.states[owner as usize];
             state.requested = false;
-            let Some((_, palette)) = state.key else {
+            let Some((_, palette, _)) = state.key else {
                 continue;
             };
             if state.count == 0 {
@@ -762,7 +765,7 @@ impl Data {
             params: Step {
                 time: step as f32 * STEP,
                 dt: STEP,
-                seed: asset.plan.seed() ^ p.id.0.wrapping_mul(0x9e37_79b9),
+                seed: p.id.0.wrapping_mul(0x9e37_79b9),
                 mask: room.capacity - 1,
                 first: 0,
                 count: 0,
@@ -800,7 +803,14 @@ impl Data {
         })
     }
 
-    fn bolts(&mut self, asset: &Asset, state: &mut State, request: Instance, limit: u32) -> bool {
+    fn bolts(
+        &mut self,
+        asset: &Asset,
+        state: &mut State,
+        request: Instance,
+        limit: u32,
+        seed: u32,
+    ) -> bool {
         let bolt = &asset.plan.bolts[0];
         let now = request.target;
         let oldest = now.saturating_sub(bolt.longest);
@@ -831,14 +841,15 @@ impl Data {
                     return true;
                 };
                 (0..count).all(|index| {
-                    let seed = Strike::seed_at(asset.plan.seed(), bolt.id, birth, index);
+                    let seed = Strike::seed_at(seed, bolt.id, birth, index);
                     self.strike(template, age, seed, request, limit)
                 })
             })
         } else {
             state.strikes.retain(|s| s.age(now).is_some());
             for birth in start..now {
-                for strike in asset.plan.strikes(0, birth) {
+                for (index, mut strike) in asset.plan.strikes(0, birth).into_iter().enumerate() {
+                    strike.seed = Strike::seed_at(seed, bolt.id, birth, index as u32);
                     if strike.age(now).is_some() {
                         if state.strikes.len() >= limit as usize / 4 {
                             return false;
