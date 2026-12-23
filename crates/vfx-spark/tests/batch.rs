@@ -337,3 +337,42 @@ fn two_seeds_share_a_plan_and_reseeding_replaces_history() {
         assert_eq!(data(1), data(if seed == 42 { 2 } else { 0 }));
     }
 }
+
+#[test]
+fn skipped_frames_and_two_views_run_each_step_once() {
+    let (gpu, _) = Gpu::headless().unwrap();
+    let plans = [particles(1217., 0.14)];
+    let limits = Limits {
+        instances: 1,
+        pages: 12,
+        trails: 12,
+        lines: 0,
+    };
+    let mut reference = Batch::new(&gpu, &plans, limits).unwrap();
+    let mut staged = Batch::new(&gpu, &plans, limits).unwrap();
+    for target in 1..=26 {
+        let requests = [instance(0, 0, target)];
+        reference.update(&requests);
+        staged.stage_with(&requests, &[]);
+        if target % 2 == 0 {
+            staged.publish(|_| true);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            assert!(staged.record_pending(&mut encoder));
+            assert!(!staged.record_pending(&mut encoder));
+            gpu.queue.submit([encoder.finish()]);
+        }
+    }
+    let a = reference.groups();
+    let b = staged.groups();
+    assert_eq!(a.count, b.count);
+    for (expected, actual) in [
+        (a.points, b.points),
+        (a.paths, b.paths),
+        (a.ranges, b.ranges),
+    ] {
+        assert_eq!(gpu.read(expected).unwrap(), gpu.read(actual).unwrap());
+    }
+    assert_eq!(staged.stage_with(&[], &[]).dispatches, 0);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    assert!(!staged.record_pending(&mut encoder));
+}

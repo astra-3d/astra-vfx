@@ -1,10 +1,16 @@
 //! Many emitters on one device. The caller supplies stable slot numbers in priority order.
 
 use bytemuck::{Pod, Zeroable};
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use vfx_gpu::{DrawRange, Gpu, Groups, Kernel, Shader, WEIGHT};
 use vfx_plan::{BODIES, FORCES, Frame, PackedBody, Plan, STEP, Strike, whole};
-use wgpu::{BindGroup, Buffer, BufferUsages as Usage};
+use wgpu::{BindGroup, Buffer, BufferUsages as Usage, CommandEncoder};
 
 use crate::{
     HeightField, Inputs, age,
@@ -181,7 +187,30 @@ struct Data {
     limbs: Vec<[u32; 2]>,
 }
 
+// Small input lists often repeat for thousands of ticks. Keep the exact
+// bytes, including offsets and birth counts. A larger write invalidates
+// the snapshot without growing it.
+struct Snapshot(Vec<u8>);
+
+impl Snapshot {
+    fn new() -> Self {
+        Self(Vec::with_capacity(32 * 1024))
+    }
+
+    fn changed(&mut self, bytes: &[u8]) -> bool {
+        if bytes.is_empty() || self.0 == bytes {
+            return false;
+        }
+        self.0.clear();
+        if bytes.len() <= self.0.capacity() {
+            self.0.extend_from_slice(bytes);
+        }
+        true
+    }
+}
+
 struct Card {
+    previous: [Snapshot; 3],
     data: Buffer,
     history: Buffer,
     lines: Buffer,
@@ -209,6 +238,7 @@ pub struct Batch {
     pool: Pool,
     data: Data,
     published: u32,
+    pending: AtomicBool,
     card: Card,
     grid: Option<(u32, f32)>,
 }
@@ -288,6 +318,7 @@ impl Card {
             (4, all(&limbs)),
         ]);
         Self {
+            previous: std::array::from_fn(|_| Snapshot::new()),
             data,
             history,
             lines,
@@ -305,7 +336,7 @@ impl Card {
         }
     }
 
-    fn send(&self, gpu: &Gpu, d: &Data) -> u32 {
+    fn upload(&mut self, gpu: &Gpu, d: &Data) -> u32 {
         let write = |buffer: &Buffer, bytes: &[u8]| {
             if !bytes.is_empty() {
                 gpu.queue.write_buffer(buffer, 0, bytes);
@@ -314,32 +345,54 @@ impl Card {
         if d.ranges.is_empty() && d.limbs.is_empty() {
             return 0;
         }
-        write(&self.bodies, bytemuck::cast_slice(&d.packed.bodies));
-        write(&self.forces, bytemuck::cast_slice(&d.packed.forces));
-        write(&self.sources, bytemuck::cast_slice(&d.packed.sources));
+        let inputs = [
+            (&self.bodies, bytemuck::cast_slice(&d.packed.bodies)),
+            (&self.forces, bytemuck::cast_slice(&d.packed.forces)),
+            (&self.sources, bytemuck::cast_slice(&d.packed.sources)),
+        ];
+        for (snapshot, (buffer, bytes)) in self.previous.iter_mut().zip(inputs) {
+            if snapshot.changed(bytes) {
+                write(buffer, bytes);
+            }
+        }
         write(&self.work, bytemuck::cast_slice(&d.work));
         write(&self.ranges, bytemuck::cast_slice(&d.ranges));
         write(&self.strikes, bytemuck::cast_slice(&d.strikes));
         write(&self.limbs, bytemuck::cast_slice(&d.limbs));
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let mut dispatches = 0;
-        {
-            let pass = &mut gpu.compute(&mut encoder, "effects");
-            for ((kernel, group), count) in
-                [(&self.fly, d.ranges.len()), (&self.flash, d.limbs.len())]
-            {
-                if count > 0 {
-                    kernel.times(pass, group, count as u32);
-                    dispatches += 1;
-                }
-            }
-        }
-        gpu.queue.submit([encoder.finish()]);
-        dispatches
+        u32::from(!d.ranges.is_empty()) + u32::from(!d.limbs.is_empty())
     }
 }
 
 impl Batch {
+    /// Record the staged step once, before any draw that uses it. Submit the
+    /// encoder on the same queue before advancing again. Multiple views can
+    /// call this in order on the same encoder.
+    pub fn record_pending(&self, encoder: &mut CommandEncoder) -> bool {
+        if !self.pending.swap(false, Ordering::Relaxed) {
+            return false;
+        }
+        let pass = &mut self.gpu.compute(encoder, "effects");
+        for ((kernel, group), count) in [
+            (&self.card.fly, self.data.ranges.len()),
+            (&self.card.flash, self.data.limbs.len()),
+        ] {
+            if count > 0 {
+                kernel.times(pass, group, count as u32);
+            }
+        }
+        true
+    }
+
+    /// Submit a staged step when there is no frame encoder.
+    pub fn submit_pending(&self) {
+        if self.pending.load(Ordering::Relaxed) {
+            let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+            if self.record_pending(&mut encoder) {
+                self.gpu.queue.submit([encoder.finish()]);
+            }
+        }
+    }
+
     /// Make all pipelines and buffers before playback. Plans must fit the live profile.
     /// Returns None if the limits or the plan shapes are unsupported.
     pub fn new(gpu: &Gpu, plans: &[Arc<Plan>], limits: Limits) -> Option<Self> {
@@ -436,6 +489,7 @@ impl Batch {
             next: Vec::with_capacity(cap),
             data,
             published: 0,
+            pending: AtomicBool::new(false),
             pool: Pool {
                 free: (0..pages).rev().collect(),
                 paths: (0..trails).rev().collect(),
@@ -500,6 +554,15 @@ impl Batch {
     /// Take one step with controls indexed by slot. Missing slots use defaults.
     /// Supply a matching sample for every replayed step of a moving source.
     pub fn advance_with(&mut self, requests: &[Instance], controls: &[Inputs]) -> Stats {
+        let stats = self.stage_with(requests, controls);
+        self.submit_pending();
+        stats
+    }
+
+    /// Like advance_with, but let the caller record the last step in its frame.
+    /// A skipped frame or catch-up step must run before we reuse its inputs.
+    pub fn stage_with(&mut self, requests: &[Instance], controls: &[Inputs]) -> Stats {
+        self.submit_pending();
         self.published = 0;
         let mut stats = Stats::default();
         let d = &mut self.data;
@@ -681,7 +744,8 @@ impl Batch {
             }
         }
         stats.pieces = d.limbs.len() as u32 * PAGE;
-        stats.dispatches = self.card.send(&self.gpu, d);
+        stats.dispatches = self.card.upload(&self.gpu, d);
+        *self.pending.get_mut() = stats.dispatches != 0;
         stats
     }
 }
@@ -913,5 +977,23 @@ impl Data {
             self.limbs.push([index, offset]);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Snapshot;
+
+    #[test]
+    fn a_large_write_invalidates_the_small_snapshot() {
+        let mut snapshot = Snapshot::new();
+        let size = snapshot.0.capacity();
+        assert!(snapshot.changed(&[1, 2]));
+        assert!(!snapshot.changed(&[]));
+        assert!(!snapshot.changed(&[1, 2]));
+        assert!(snapshot.changed(&[1, 3]));
+        assert!(snapshot.changed(&vec![5; size + 1]));
+        assert!(snapshot.changed(&[1, 3]));
+        assert_eq!(snapshot.0.capacity(), size);
     }
 }

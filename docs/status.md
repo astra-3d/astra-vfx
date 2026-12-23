@@ -109,6 +109,16 @@ None of the steps of *Fireball* and *Campfire* takes more than the 16.7 ms that 
 
 ## Many effects
 
+A host with its own frame encoder can use Batch::stage_with, publish the
+draw ranges and call Batch::record_pending before drawing. Submit that
+encoder before the next step. A later step submits any skipped step first.
+For a simulation without drawing, use advance_with or submit_pending.
+In a 2560 × 1440 release run on Apple M4 with 1,000 emitters, the engine
+frame went from 248 / 251 / 251 to 212 / 212 / 213 Rust heap calls with
+a shared submission and to 206 / 206 / 207 with input reuse. These are
+median / p99 / maximum for the first 500 frames after 1,000 warm-ups.
+The engine without effects still used 128 / 128 / 129 calls.
+
 The opt-in Batch in vfx-spark accepts one particle or lightning emitter per plan.
 A caller submits stable slots in priority order. An update advances one live particle
 step. Fixed inputs can skip earlier steps once all their particles have died.
