@@ -14,6 +14,7 @@ struct Step {
     drains: u32,
     // Another one in every step.
     turn: u32,
+    // 2 if it glows. Then the paint of a drop is how hot it is, from 0 to 1.
     is_painted: u32,
     // How much of its speed along a wall it loses in a step.
     stick: f32,
@@ -21,7 +22,8 @@ struct Step {
     pull: f32,
     // How much foam comes up, from 0 to 1.
     foam: f32,
-    gap_a: u32,
+    // How quickly the skin of what glows cools.
+    cool: f32,
     gap_b: u32,
 }
 // Its place in cells from the corner of the space, its speed as three floats of 16 bits, and
@@ -33,6 +35,22 @@ struct Drop {
     a: u32,
     b: u32,
 }
+// What glows has two numbers from 0 to 1 instead of its paint: how hot it is in 11 bits, and in
+// five a number that it keeps, which says where its crust breaks. Rounding by chance lets it cool
+// by less than one step of 11 bits.
+fn melt_of(d: Drop) -> vec2<f32> {
+    return vec2(f32((d.b >> 16u) & 2047u) / 2047., f32(d.b >> 27u) / 31.);
+}
+fn melt_in(m: vec2<f32>, chance: f32) -> u32 {
+    let heat = u32(clamp(m.x, 0., 1.) * 2047. + chance * 0.999);
+    return (min(heat, 2047u) << 16u) | (u32(clamp(m.y, 0., 1.) * 31. + 0.5) << 27u);
+}
+// 0 where the crust breaks and 1 in the middle of a plate: along lines on which the number that
+// drops keep is the same, so cracks go along with the flow and are drawn out by it.
+fn plate(kept: f32) -> f32 {
+    return abs(fract(kept * PLATES) * 2. - 1.);
+}
+const PLATES = 3.;
 // Drops in a cell that is full.
 const FULL = 8.;
 

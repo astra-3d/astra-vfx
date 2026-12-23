@@ -59,6 +59,7 @@ fn tank(e: &mut Effect, liquid: NodeId) {
 struct Drop {
     place: Vec3,
     speed: Vec3,
+    paint: u32,
 }
 fn half(bits: u32) -> f32 {
     let (sign, power, rest) = (bits >> 15 & 1, bits >> 10 & 31, bits & 1023);
@@ -87,6 +88,7 @@ fn play(effect: &Effect, source: NodeId, steps: u32) -> Vec<Drop> {
         Drop {
             place: Vec3::from(surface.origin) + Vec3::from(at) * surface.cell,
             speed: Vec3::new(half(w[3] & 0xffff), half(w[3] >> 16), half(w[4] & 0xffff)),
+            paint: w[4] >> 16,
         }
     });
     drops.filter(|d| d.place.x > surface.origin[0]).collect()
@@ -275,4 +277,38 @@ fn foam_comes_up_where_it_splashes_and_goes_away() {
     assert!(splash[1] * 10 < splash[0], "{splash:?}");
     assert!(calm[0] * 20 < splash[0], "{calm:?}");
     assert_eq!(unasked, [0]);
+}
+#[test]
+fn lava_cools_on_its_skin_and_plays_the_same_every_time() {
+    let mut heats = [2., 0.2].map(|cool| {
+        let (mut e, [liquid, source]) = pour(Vec3::Y * 0.3, Vec3::new(1., 0.6, 1.));
+        tank(&mut e, liquid);
+        set(&mut e, liquid, &[("glow", 1.), ("cool", cool)]);
+        let play = || {
+            let mut all = play(&e, source, 90);
+            all.sort_by_key(|d| d.place.to_array().map(f32::to_bits));
+            all
+        };
+        let drops = play();
+        let same = play();
+        assert_eq!(drops.len(), same.len());
+        let both = drops.iter().zip(&same);
+        assert!(
+            both.clone()
+                .all(|(a, b)| a.place == b.place && a.paint == b.paint)
+        );
+        // 11 bits from 0 to 1.
+        let heat = |d: &Drop| (d.paint & 2047) as f32 / 2047.;
+        let top = mean(&drops, |d| d.place.y) + 0.2;
+        let of = |is_skin: bool| {
+            let some = drops.iter().filter(|d| (d.place.y > top) == is_skin);
+            let (sum, count) = some.fold((0., 0.), |(s, n), d| (s + heat(d), n + 1.));
+            sum / count
+        };
+        println!("skin {}, inside {}", of(true), of(false));
+        assert!(of(true) < of(false) - 0.02 && of(false) > 0.8);
+        of(true)
+    });
+    heats.sort_by(f32::total_cmp);
+    assert!(heats[0] < heats[1] - 0.1, "{heats:?}");
 }

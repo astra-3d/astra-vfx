@@ -65,7 +65,8 @@ pub struct WetHead {
     stick: f32,
     pull: f32,
     foam: f32,
-    gaps: [u32; 2],
+    cool: f32,
+    gap: u32,
 }
 /// The numbers of a step, and its lists.
 pub struct WetPacked {
@@ -102,12 +103,17 @@ pub fn wet(liquid: &Liquid, room: &LiquidRoom, step: u32, seed: u32, most: f32) 
         colliders: liquid.colliders.len() as u32,
         drains: liquid.drains.len() as u32,
         turn: step,
-        is_painted: room.colors.is_some().into(),
+        is_painted: match room.colors {
+            Some(_) if room.molten => 2,
+            Some(_) => 1,
+            None => 0,
+        },
         stick: 1. - (-liquid.thickness * liquid.thickness * 60. * STEP).exp(),
         pull: tension * STEP / (room.cell * room.cell),
         // What is thick traps no air.
         foam: liquid.foam * (1. - liquid.thickness) * (1. - liquid.thickness),
-        gaps: [0; 2],
+        cool: liquid.cool,
+        gap: 0,
     };
     WetPacked {
         head,

@@ -1,7 +1,7 @@
 use glam::Vec3;
 use vfx_model::{Effect, Kind, Node, NodeId, Numbers};
 
-use crate::gas::{BLOCK, Feed, SPACE, feeds};
+use crate::gas::{BLOCK, Feed, SPACE, feeds, glowing};
 use crate::plan::{bodies, linked, on};
 use crate::{Body, Force};
 
@@ -26,6 +26,8 @@ pub struct LiquidRoom {
     pub drops: u32,
     /// Linear light that paint reflects, across its source. None for clear water.
     pub colors: Option<Vec<[f32; 4]>>,
+    /// Whether it is hot and glows. Then `colors` is what it sends out, from cold to hot.
+    pub molten: bool,
     /// Whether something takes its foam.
     pub foam: bool,
 }
@@ -49,6 +51,8 @@ pub struct Liquid {
     pub splash: f32,
     /// How much its surface pulls together, from 0 to 1.
     pub tension: f32,
+    /// How quickly its skin cools where it glows, as a rate for a second.
+    pub cool: f32,
     /// How much foam comes up, from 0 to 1. None where nobody asks for it.
     pub foam: f32,
 }
@@ -77,9 +81,14 @@ impl LiquidRoom {
             let corner = (low.midpoint(high) / cell - below) / block;
             let corner = Vec3::from_array(corner.to_array().map(libm::floorf)) * block;
             let gradient = linked(effect, node.id(), "color").find_map(|n| n.gradient("colors"));
-            let colors = gradient.map(|g| {
+            let glow = numbers.get(node.id(), "glow").unwrap_or(0.);
+            let molten = glow > 0.;
+            let bright = if molten { glow } else { 1. };
+            let colors = (molten || gradient.is_some()).then(|| {
                 let colors = (0..64_u8).map(|i| {
-                    let [r, g, b] = g.at(f32::from(i) / 63.);
+                    let at = f32::from(i) / 63.;
+                    let color = gradient.as_ref().map_or_else(|| glowing(at), |g| g.at(at));
+                    let [r, g, b] = color.map(|v| v * bright);
                     [r, g, b, 1.]
                 });
                 colors.collect()
@@ -91,6 +100,7 @@ impl LiquidRoom {
                 blocks: MOST_WET_BLOCKS,
                 drops: MOST_DROPS,
                 colors,
+                molten,
                 foam: gives_foam(effect, node.id()),
             }
         });
@@ -114,6 +124,7 @@ impl Liquid {
             thickness: number("thickness"),
             splash: number("splash"),
             tension: number("tension"),
+            cool: number("cool"),
             foam: if gives_foam(effect, node.id()) {
                 number("foaming")
             } else {

@@ -5,6 +5,7 @@
 @group(0) @binding(5) var<storage, read> before: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read> flow: array<vec2<u32>>;
 @group(0) @binding(8) var<storage, read> count: array<u32>;
+@group(0) @binding(9) var<storage, read> warm: array<u32>;
 // Those in the way come first, then drains.
 @group(0) @binding(13) var<storage, read> bodies: array<Body>;
 @group(0) @binding(15) var<storage, read> forces: array<Force>;
@@ -66,6 +67,34 @@ fn flow_at(p: vec3<f32>, with_change: bool) -> Found {
     return out;
 }
 
+// How hot a drop is after this step. It shines its heat away as far as it is on the skin, what is
+// hot far more, and shares it with those around it.
+fn cooled(p: vec3<f32>, melt: vec2<f32>) -> vec2<f32> {
+    let heat = melt.x;
+    let c = vec3<i32>(floor(p));
+    let at = spot(c);
+    if at == NONE {
+        return vec2(max(heat - step_.cool * step_.dt * heat, 0.), melt.y);
+    }
+    var free = 0.;
+    for (var side = 0u; side < 6u; side++) {
+        let other = spot(c + axis_of(side >> 1u) * (i32(side & 1u) * 2 - 1));
+        var many = 0u;
+        if other != NONE {
+            many = warm[other * 7u] & 0xffffu;
+        }
+        // Drops on the side of the cell where it is open are more on the skin.
+        let q = p[side >> 1u] - floor(p[side >> 1u]);
+        let near = select(1. - q, q, (side & 1u) == 1u);
+        free = max(free, clamp(1. - f32(many) / 4., 0., 1.) * near);
+    }
+    let many = warm[at * 7u] & 0xffffu;
+    let around = f32(warm[at * 7u + 5u] & 0xffffu) / f32(max(many, 1u) * 255u);
+    // Through cracks comes what is still hot.
+    let speed = 0.15 + 2. * smoothstep(0.1, 0.6, plate(melt.y));
+    let left = heat - step_.cool * step_.dt * free * heat * (0.3 + 2. * heat * heat) * speed;
+    return vec2(clamp(mix(left, around, 1. - exp(-0.5 * step_.dt)), 0., 1.), melt.y);
+}
 @compute @workgroup_size(64)
 fn move_(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= count[0] {
@@ -131,6 +160,12 @@ fn move_(@builtin(global_invocation_id) id: vec3<u32>) {
     if is_gone {
         p.x = -1.;
     }
-    let paint = unpack2x16float(d.b).y;
-    drops[id.x] = Drop(p.x, p.y, p.z, pack2x16float(v.xy), pack2x16float(vec2(v.z, paint)));
+    var paint = d.b & 0xffff0000u;
+    if step_.is_painted == 2u {
+        // By where it is and not by its number, which can be another one each time it is played.
+        let place = bitcast<u32>(d.x) ^ mix_bits(bitcast<u32>(d.y) ^ mix_bits(bitcast<u32>(d.z)));
+        let chance = f32(mix_bits(place ^ mix_bits(step_.turn)) >> 8u) / 16777216.;
+        paint = melt_in(cooled(place_of(d), melt_of(d)), chance);
+    }
+    drops[id.x] = Drop(p.x, p.y, p.z, pack2x16float(v.xy), (pack2x16float(vec2(v.z, 0.)) & 0xffffu) | paint);
 }

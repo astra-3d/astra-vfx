@@ -25,6 +25,10 @@ pub const EXAMPLES: &[Example] = &[
         effect: campfire,
     },
     Example {
+        name: "Lava",
+        effect: lava,
+    },
+    Example {
         name: "Thunderstorm",
         effect: thunderstorm,
     },
@@ -326,6 +330,148 @@ fn campfire() -> Effect {
         (fire, "volume", sparks, "wind"),
         (ground, "shape", sparks, "colliders"),
         (fire, "volume", scene, "volumes"),
+        (sparks, "trails", scene, "lines"),
+    ]);
+    b.0
+}
+
+/// Lava that runs down a channel, gets a crust, and falls over an edge.
+fn lava() -> Effect {
+    let mut b = Build(Effect::new("Lava"));
+    let vent = b.node(
+        Kind::Shape,
+        "Vent",
+        [0., 0.],
+        &[
+            ("width", 0.7),
+            ("height", 0.4),
+            ("depth", 0.7),
+            ("x", -1.6),
+            ("y", 1.95),
+        ],
+    );
+    let bed = b.node(
+        Kind::Shape,
+        "Bed",
+        [0., 110.],
+        &[
+            ("width", 4.6),
+            ("height", 0.4),
+            ("depth", 2.6),
+            ("y", 1.1),
+            ("turn_z", -14.),
+        ],
+    );
+    b.choose(bed, "form", "Box");
+    let banks = [("Left Bank", 1.2, 220.), ("Right Bank", -1.2, 330.)].map(|(name, z, at)| {
+        let numbers = [
+            ("width", 4.6),
+            ("height", 0.6),
+            ("depth", 0.4),
+            ("y", 1.4),
+            ("z", z),
+            ("turn_z", -14.),
+        ];
+        let bank = b.node(Kind::Shape, name, [0., at], &numbers);
+        b.choose(bank, "form", "Box");
+        bank
+    });
+    let back = b.node(
+        Kind::Shape,
+        "Back",
+        [0., 660.],
+        &[
+            ("width", 0.4),
+            ("height", 1.2),
+            ("depth", 2.8),
+            ("x", -2.3),
+            ("y", 1.9),
+        ],
+    );
+    b.choose(back, "form", "Box");
+    let rock = b.node(
+        Kind::Shape,
+        "Rock",
+        [0., 440.],
+        &[
+            ("width", 0.7),
+            ("height", 0.9),
+            ("depth", 0.7),
+            ("x", 0.3),
+            ("y", 1.3),
+            ("z", 0.25),
+        ],
+    );
+    let below = b.node(
+        Kind::Shape,
+        "Below",
+        [0., 550.],
+        &[
+            ("width", 2.),
+            ("height", 0.5),
+            ("depth", 3.),
+            ("x", 3.),
+            ("y", -0.6),
+        ],
+    );
+    b.choose(below, "form", "Box");
+    let melt = b.node(Kind::Source, "Melt", [230., 0.], &[]);
+    let spatter = b.node(
+        Kind::Source,
+        "Spatter",
+        [230., 170.],
+        &[("speed", 4.), ("amount", 0.6)],
+    );
+    b.choose(spatter, "from", "Skin");
+    let gravity = b.node(Kind::Push, "Gravity", [230., 340.], &[]);
+    let glowing = b.gradient(
+        "Glowing",
+        [230., 430.],
+        Blend::Even,
+        &[(0., "#4a0c00"), (0.5, "#ff5a0a"), (1., "#ffc060")],
+    );
+    let lava = b.node(
+        Kind::Liquid,
+        "Lava",
+        [470., 0.],
+        &[
+            ("cell", 0.035),
+            ("thickness", 0.55),
+            ("tension", 0.),
+            ("splash", 0.2),
+            ("glow", 0.8),
+            ("cool", 1.),
+        ],
+    );
+    let sparks = b.node(
+        Kind::Particles,
+        "Sparks",
+        [470., 300.],
+        &[
+            ("rate", 60.),
+            ("life", 1.2),
+            ("variety", 1.),
+            ("size", 0.015),
+            ("trail", 0.05),
+        ],
+    );
+    let scene = b.node(Kind::Scene, "Scene", [710., 60.], &[]);
+    b.link(&[
+        (vent, "shape", melt, "shapes"),
+        (vent, "shape", spatter, "shapes"),
+        (melt, "source", lava, "sources"),
+        (gravity, "force", lava, "forces"),
+        (bed, "shape", lava, "colliders"),
+        (banks[0], "shape", lava, "colliders"),
+        (banks[1], "shape", lava, "colliders"),
+        (rock, "shape", lava, "colliders"),
+        (back, "shape", lava, "colliders"),
+        (below, "shape", lava, "drains"),
+        (spatter, "source", sparks, "sources"),
+        (gravity, "force", sparks, "forces"),
+        (bed, "shape", sparks, "colliders"),
+        (glowing, "color", sparks, "color"),
+        (lava, "surface", scene, "surfaces"),
         (sparks, "trails", scene, "lines"),
     ]);
     b.0

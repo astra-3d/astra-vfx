@@ -109,6 +109,7 @@ fn liquid_with_foam(
         spray: gpu.buffer("spray", 5, none),
         count: gpu.buffer("count", 11, wgpu::BufferUsages::INDIRECT),
         paints: gpu.buffer("paints", 256, wgpu::BufferUsages::UNIFORM),
+        molten: false,
         paint: red,
         cell: 1.,
         origin: [-260.; 3],

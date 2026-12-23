@@ -110,6 +110,8 @@ pub struct Surface {
     pub count: wgpu::Buffer,
     /// 64 colours for the spray, as linear light.
     pub paints: wgpu::Buffer,
+    /// Whether it glows. Then `paint` is how hot it is, from 0 to 1, and `paints` what it sends out.
+    pub molten: bool,
     /// Its foam. None where nobody asks for it.
     pub foam: Option<Foam>,
     /// The shapes that it flows around, as the shaders of the plan have them, and how many.

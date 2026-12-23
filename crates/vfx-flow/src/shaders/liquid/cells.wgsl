@@ -61,9 +61,12 @@ fn add(at: u32, d: Drop) -> bool {
     atomicAdd(&cells[at + 2u], bitcast<u32>(v.x));
     atomicAdd(&cells[at + 3u], bitcast<u32>(v.y));
     atomicAdd(&cells[at + 4u], bitcast<u32>(v.z));
-    if step_.is_painted == 1u {
+    if step_.is_painted != 0u {
         let paint = paints[u32(clamp(unpack2x16float(d.b).y, 0., 1.) * 63. + 0.5)].rgb;
-        let c = vec3<u32>(sqrt(clamp(paint, vec3(0.), vec3(1.))) * 255. + 0.5);
+        var c = vec3<u32>(sqrt(clamp(paint, vec3(0.), vec3(1.))) * 255. + 0.5);
+        if step_.is_painted == 2u {
+            c = vec3(vec2<u32>(melt_of(d) * 255. + 0.5), 0u);
+        }
         atomicAdd(&cells[at + 5u], c.r | (c.g << 16u));
         atomicAdd(&cells[at + 6u], c.b);
     }
@@ -103,6 +106,21 @@ fn feed(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
         }
     }
 }
+// Smooth and random, from 0 to 1, with bumps of size 1.
+fn bumps(p: vec3<f32>) -> f32 {
+    let c = vec3<i32>(floor(p));
+    let f = p - floor(p);
+    let s = f * f * (3. - 2. * f);
+    var sum = 0.;
+    for (var i = 0u; i < 8u; i++) {
+        let k = vec3<i32>(vec3(i & 1u, (i >> 1u) & 1u, i >> 2u));
+        let w = select(1. - s, s, k == vec3(1));
+        let at = vec3<u32>(c + k);
+        let n = at.x * 0x9e3779b1u + at.y * 0x85ebca77u + at.z * 0xc2b2ae3du;
+        sum += f32(mix_bits(n ^ mix_bits(step_.seed)) >> 8u) / 16777216. * w.x * w.y * w.z;
+    }
+    return sum;
+}
 fn pour(f: Feed, b: Body, c: vec3<i32>, at: u32, there: u32, which: u32) {
     let n = u32(c.x + SPAN * (c.y + SPAN * c.z));
     let first = mix_bits(n ^ mix_bits(step_.seed + step_.turn * 977u + which));
@@ -130,8 +148,13 @@ fn pour(f: Feed, b: Body, c: vec3<i32>, at: u32, there: u32, which: u32) {
         }
         let v = turned(b.turn, outwards(b, at_)) * f.speed;
         // Paint lies side by side in the shape.
-        let paint = clamp(at_.x / b.half.x * 0.5 + 0.5, 0., 1.);
-        let d = Drop(p.x, p.y, p.z, pack2x16float(v.xy), pack2x16float(vec2(v.z, paint)));
+        var paint = clamp(at_.x / b.half.x * 0.5 + 0.5, 0., 1.);
+        var d = Drop(p.x, p.y, p.z, pack2x16float(v.xy), pack2x16float(vec2(v.z, paint)));
+        if step_.is_painted == 2u {
+            let place = p / 9. + vec3(0., step_.time * 0.8, 0.);
+            let kept = clamp((bumps(place) * 0.7 + bumps(place * 2.7) * 0.3 - 0.5) * 1.6 + 0.5, 0., 1.);
+            d.b = (d.b & 0xffffu) | melt_in(vec2(1., kept), 0.);
+        }
         let slot = atomicAdd(&count_new[0], 1u);
         if slot < DROPS {
             drops[slot] = d;

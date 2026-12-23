@@ -127,6 +127,8 @@ Water, blood, slime or lava, with a surface and foam.
 | Thickness | 0 | 0 to 1 | From water at 0 over honey to something that hardly flows. |
 | Tension | 0.1 | 0 to 1 | How much the surface pulls together into drops. |
 | Splash | 0.95 | 0 to 1 | How lively it is. Less is calmer. |
+| Glow | 0 | 0 to 100 | How brightly it glows while it is hot, as lava does. It gets dark and stiff where it cools. At 0 it is not hot at all. |
+| Cool | 0.5 1/s | 0 to 100 | How quickly the skin of what glows cools down. |
 | Foam | 0.5 | 0 to 1 | How much foam comes up where liquid runs into liquid. |
 
 ### Gas

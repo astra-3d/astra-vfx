@@ -99,6 +99,5 @@ fn flock(@builtin(global_invocation_id) id: vec3<u32>) {
     speed += (v / all_ - speed) * min(sqrt(pull), 0.5);
     speed += to * (max(far - room, 0.) / max(far, 1e-3) * min(pull, 0.3));
     speed *= step_.cell / step_.dt;
-    let paint = unpack2x16float(d.b).y;
-    drops[id.x] = Drop(p.x, p.y, p.z, pack2x16float(speed.xy), pack2x16float(vec2(speed.z, paint)));
+    drops[id.x] = Drop(p.x, p.y, p.z, pack2x16float(speed.xy), (pack2x16float(vec2(speed.z, 0.)) & 0xffffu) | (d.b & 0xffff0000u));
 }

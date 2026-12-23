@@ -179,6 +179,7 @@ impl Liquids {
                 count: half.count.clone(),
                 paint: colors.map(|_| pool.paint.clone()),
                 paints: pool.paints.clone(),
+                molten: pool.room.molten,
                 foam: pool.room.foam.then(|| Foam {
                     data: pool.foam.clone(),
                     tints: pool.tints.clone(),
@@ -334,7 +335,7 @@ programs! {
     press: faces "press" [2 map, 6 flow, 10 pressure, 12 open, 17 list];
     extend: faces "extend" [2 map, 6 flow, 17 list];
     extend_more: faces "extend 2" [2 map, 6 flow, 17 list];
-    move_: move_ "move_" [0 head, 2 map, 4 drops, 5 before, 6 flow, 8 count, 13 bodies, 15 forces];
+    move_: move_ "move_" [0 head, 2 map, 4 drops, 5 before, 6 flow, 8 count, 9 warm, 13 bodies, 15 forces];
     skin: skin "skin_of" [2 map, 4 cells, 5 skin, 6 paint, 17 list];
     smooth: skin "smooth_" [2 map, 7 skin, 5 skin_spare, 17 list];
     smooth_back: skin "smooth_" [2 map, 7 skin_spare, 5 skin, 17 list];
@@ -372,6 +373,8 @@ struct Buffers<'a> {
     sums: &'a Buffer,
     tallies: &'a Buffer,
     cells: &'a Buffer,
+    /// The same, for the part that lets drops cool.
+    warm: &'a Buffer,
     before: &'a Buffer,
     flow: &'a Buffer,
     spare: &'a Buffer,
@@ -587,6 +590,7 @@ impl Pool {
                 sums: &self.sums,
                 tallies: &self.tallies,
                 cells: &self.cells,
+                warm: &self.cells,
                 before: &self.flows[0],
                 flow: &self.flows[1],
                 spare: &self.flows[2],
@@ -605,7 +609,9 @@ impl Pool {
                 let ways = [buffers.flow, buffers.spare];
                 let (from, to) = (ways[i % 2], ways[1 - i % 2]);
                 let data = [(0, buffers.head), (2, buffers.map), (3, buffers.places)];
-                let data = data.into_iter().chain([(7, from), (6, to)]);
+                let data = data
+                    .into_iter()
+                    .chain([(4, buffers.cells), (7, from), (6, to)]);
                 let data = data.map(|(i, b)| (i, b.as_entire_buffer_binding()));
                 k.bind(&data.collect::<Vec<_>>())
             });

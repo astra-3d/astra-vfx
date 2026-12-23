@@ -176,6 +176,11 @@ fn sky(way: vec3<f32>) -> vec3<f32> {
     let low = vec3(0.12, 0.13, 0.15);
     return look.sky_color.rgb * 2.4 * mix(low, high, smoothstep(-0.15, 0.1, up));
 }
+// The light of what is so hot. A little hotter is far brighter.
+fn shines(heat: f32) -> vec3<f32> {
+    let h = clamp(heat, 0., 1.);
+    return paints[u32(h * 63. + 0.5)].rgb * h * h * h * h * 6.;
+}
 fn paint_at(p: vec3<f32>) -> vec3<f32> {
     let q = p - 0.5;
     let c = vec3<i32>(floor(q));
@@ -248,6 +253,34 @@ fn wet_fragment(in: Skin) -> @location(0) vec4<f32> {
     let mirror = sky(back) * is_free;
     var light = mirror * mirrored + look.sun_color.rgb * spark * (0.04 + mirrored);
 
+    if look.kind == 3u {
+        // Its paint is how hot it is and where the crust breaks, as squares, since paint is kept as
+        // its root.
+        let melt = sqrt(paint_at(p).rg);
+        let plate = abs(fract(melt.y * 3.) * 2. - 1.);
+        // The skin of a plate is colder than what is right below it, which shows in the cracks.
+        let crust = smoothstep(0.08, 0.35, plate) * smoothstep(1., 0.75, melt.x);
+        let heat = melt.x * (1. - 0.55 * crust);
+        // Dark rock. Plates lie higher than cracks, with ropes on them where the crust was pushed
+        // together, and how this height changes from pixel to pixel turns the light (after Mikkelsen
+        // 2010).
+        let rope = abs(fract(melt.y * 13.) * 2. - 1.);
+        let height = (crust * 0.9 + rope * 0.35) * smoothstep(0.9, 0.6, heat);
+        let right = dpdx(p);
+        let down = dpdy(p);
+        let side = cross(down, n);
+        let other = cross(n, right);
+        let size = dot(right, side);
+        let bend = sign(size) * (dpdx(height) * side + dpdy(height) * other);
+        // Far away a pixel holds many of them, which then even out.
+        let near = 1. / (1. + dot(right, right) + dot(down, down));
+        let rough = normalize(abs(size) * n - bend * near + n * 1e-9);
+        let lit = look.sun_color.rgb * max(dot(rough, look.sun), 0.) * shadow
+            + look.sky_color.rgb * (1.6 + rough.y * 0.8);
+        let glint = pow(max(dot(rough, half_way), 0.), 24.) * 0.05 * shadow;
+        let rock = vec3(0.07, 0.062, 0.058) * lit + look.sun_color.rgb * glint;
+        return vec4(mix(rock, light, 0.15 * heat) + shines(heat), 1.);
+    }
     if look.kind == 1u {
         // How much sky a place sees, from how free the space above it is. The space to the eye
         // is free, or it would not be seen.
@@ -309,6 +342,9 @@ fn ball_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -
     let size = vec2(look.position.w / look.right.w, 1.) / look.up.w;
     let middle = vec2(dot(to, look.right.xyz), dot(to, look.up.xyz)) / far * look.up.w / look.position.w;
     var color = vec3(0.35, 0.5, 0.55);
+    if look.kind == 3u {
+        color = shines(f32((drops[at + 4u] >> 16u) & 2047u) / 2047.);
+    }
     if look.kind == 1u {
         color = paints[u32(clamp(unpack2x16float(drops[at + 4u]).y, 0., 1.) * 63. + 0.5)].rgb;
     }
@@ -323,9 +359,12 @@ fn ball_fragment(in: Ball) -> @location(0) vec4<f32> {
         discard;
     }
     let n = look.right.xyz * in.spot.x + look.up.xyz * in.spot.y - look.forward.xyz * sqrt(1. - r);
-    let light = look.sun_color.rgb * max(dot(n, look.sun) * 0.8 + 0.2, 0.)
+    var light = look.sun_color.rgb * max(dot(n, look.sun) * 0.8 + 0.2, 0.)
         + look.sky_color.rgb * (1.6 + n.y * 0.8);
-    let covers = in.share * select(0.6, 1., look.kind == 1u);
+    if look.kind == 3u {
+        light = vec3(1.);
+    }
+    let covers = in.share * select(0.6, 1., look.kind == 1u || look.kind == 3u);
     return vec4(in.color * light * covers, covers);
 }
 

@@ -115,14 +115,10 @@ impl GasRoom {
                 origin: corner * cell,
                 blocks: MOST_BLOCKS,
                 smoke: colors(effect, node, "smoke", |_| [0.42; 3]),
-                // As what glows from 900 to 2200 degrees. It looks yellow and white where it is
-                // very bright.
-                fire: colors(effect, node, "fire", |heat| {
-                    [1., 0.06 + 0.42 * heat, 0.002 + 0.13 * heat * heat * heat]
-                })
-                .into_iter()
-                .map(|[r, g, b, a]| [r * bright, g * bright, b * bright, a])
-                .collect(),
+                fire: colors(effect, node, "fire", glowing)
+                    .into_iter()
+                    .map(|[r, g, b, a]| [r * bright, g * bright, b * bright, a])
+                    .collect(),
             }
         });
         rooms.collect()
@@ -178,6 +174,11 @@ fn reach(effect: &Effect, node: &Node, numbers: &Numbers) -> Vec<Body> {
     let sources = linked(effect, node.id(), "sources");
     let begin = sources.flat_map(|n| bodies(effect, n, "shapes", numbers));
     ends.into_iter().flatten().chain(begin).collect()
+}
+/// The colour of what glows, from 900 degrees at 0 to 2200 at 1. It looks yellow and white where
+/// it is very bright.
+pub fn glowing(heat: f32) -> [f32; 3] {
+    [1., 0.06 + 0.42 * heat, 0.002 + 0.13 * heat * heat * heat]
 }
 fn colors(effect: &Effect, node: &Node, key: &str, other: fn(f32) -> [f32; 3]) -> Vec<[f32; 4]> {
     let gradient = linked(effect, node.id(), key).find_map(|n| n.gradient("colors"));

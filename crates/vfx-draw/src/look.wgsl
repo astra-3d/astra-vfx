@@ -7,7 +7,7 @@ struct Look {
     origin: vec3<f32>,
     cell: f32,
     sun: vec3<f32>,
-    // 1 if it is painted, 2 if it is clear and there is a picture of what is behind.
+    // 1 if it is painted, 3 if it glows, 2 if it is clear and there is a picture of what is behind.
     kind: u32,
     sun_color: vec4<f32>,
     sky_color: vec4<f32>,

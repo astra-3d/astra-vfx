@@ -252,6 +252,7 @@ impl Wet {
                 sun: way.to_array(),
                 // Without a picture of what is behind there is a single pixel.
                 kind: match (&s.paint, behind) {
+                    (Some(_), _) if s.molten => 3,
                     (Some(_), _) => 1,
                     (None, Some(b)) if b.stage.texture().width() > 1 => 2,
                     _ => 0,
@@ -294,7 +295,11 @@ impl Wet {
                     (14, TextureView(behind.light)),
                     (13, TextureView(&self.sunny)),
                 ];
-                let buffers = [&pieces[..], &[(2, &s.skin), (3, paint), (12, &s.slopes)]].concat();
+                let buffers = [
+                    &pieces[..],
+                    &[(2, &s.skin), (3, paint), (7, &s.paints), (12, &s.slopes)],
+                ]
+                .concat();
                 let balls = [look, (5, &s.spray), (6, &s.count), (7, &s.paints)];
                 let foam = s.foam.as_ref().map(|f| {
                     let buffers = [look, (15, &f.data), (16, &f.tints)];
